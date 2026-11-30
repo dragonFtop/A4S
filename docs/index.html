@@ -1,0 +1,1496 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>A4S · 本地优先的学习助手</title>
+<meta name="description" content="A4S 把课程资料变成可问答、可出题、可复习的本地知识库。资料留在本机，问答带来源，错题按 FSRS 回到你面前。" />
+<meta name="theme-color" content="#060910" />
+<meta property="og:title" content="A4S · 本地优先的学习助手" />
+<meta property="og:description" content="把一学期的资料，变成会回答的知识库。Windows 桌面版已发布。" />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://dragonFtop.github.io/A4S/" />
+<meta property="og:image" content="https://dragonFtop.github.io/A4S/screenshots/01-overview.png" />
+<link rel="icon" href="assets/logo.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink: #060910;
+    --ink-2: #0a0f1a;
+    --ink-3: #0e1524;
+    --paper: #f4f0e6;
+    --paper-dim: #d8d4c9;
+    --muted: #93a0b4;
+    --line: rgba(244, 240, 230, 0.14);
+    --line-soft: rgba(244, 240, 230, 0.08);
+    --blue: #3d63ff;
+    --blue-soft: rgba(61, 99, 255, 0.16);
+    --mint: #8be8d0;
+    --mint-soft: rgba(139, 232, 208, 0.12);
+    --warm: #e8b76c;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+    --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --serif: "Noto Serif SC", "Songti SC", serif;
+    --display: "Instrument Serif", "Noto Serif SC", serif;
+    --wrap: 1180px;
+    --radius: 18px;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 96px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection { background: var(--mint); color: var(--ink); }
+
+  a { color: inherit; text-decoration: none; }
+
+  img { display: block; max-width: 100%; }
+
+  button { font: inherit; }
+
+  .skip {
+    position: fixed;
+    top: -100px;
+    left: 16px;
+    z-index: 100;
+    padding: 10px 16px;
+    background: var(--mint);
+    color: var(--ink);
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .skip:focus { top: 16px; }
+
+  :focus-visible {
+    outline: 2px solid var(--mint);
+    outline-offset: 4px;
+  }
+
+  .wrap {
+    width: min(calc(100% - 48px), var(--wrap));
+    margin-inline: auto;
+  }
+
+  .grain {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0.045;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+  }
+
+  /* ---------- header ---------- */
+
+  .site-header {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 50;
+    border-bottom: 1px solid transparent;
+    transition: background 0.35s var(--ease), border-color 0.35s var(--ease);
+  }
+  .site-header.is-scrolled {
+    background: rgba(6, 9, 16, 0.82);
+    border-bottom-color: var(--line-soft);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+  .header-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    height: 76px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-mark {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 4px;
+    background: var(--paper);
+    border-radius: 11px;
+    box-shadow: 0 0 0 1px rgba(6, 9, 16, 0.08);
+  }
+  .brand-mark img { width: 100%; height: 100%; object-fit: contain; }
+  .brand-type {
+    display: flex;
+    flex-direction: column;
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    line-height: 1.1;
+  }
+  .brand-type span {
+    margin-top: 4px;
+    font-size: 8px;
+    letter-spacing: 0.24em;
+    color: var(--muted);
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 30px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: var(--paper-dim);
+  }
+  .nav a {
+    position: relative;
+    padding-block: 6px;
+    transition: color 0.2s ease;
+  }
+  .nav a:hover { color: var(--mint); }
+  .nav a::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 1px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: right;
+    transition: transform 0.3s var(--ease);
+  }
+  .nav a:hover::after { transform: scaleX(1); transform-origin: left; }
+  .nav-gh { display: inline-flex; align-items: center; gap: 6px; }
+  .nav-gh svg { width: 12px; height: 12px; }
+
+  /* ---------- buttons ---------- */
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 0 22px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: var(--blue);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: transform 0.25s var(--ease), background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+  }
+  .btn:hover { transform: translateY(-2px); background: #5273ff; }
+  .btn svg { width: 16px; height: 16px; flex: none; }
+  .btn.ghost {
+    background: transparent;
+    border-color: var(--line);
+    color: var(--paper);
+  }
+  .btn.ghost:hover { border-color: var(--mint); color: var(--mint); background: var(--mint-soft); }
+  .btn.small { min-height: 38px; padding: 0 16px; font-size: 12px; }
+  .btn.big { min-height: 54px; padding: 0 28px; font-size: 14px; }
+
+  /* ---------- hero ---------- */
+
+  .hero {
+    position: relative;
+    padding-top: 148px;
+    overflow: hidden;
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(rgba(244, 240, 230, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(244, 240, 230, 0.045) 1px, transparent 1px);
+    background-size: 72px 72px;
+    mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+    pointer-events: none;
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    top: -180px;
+    left: 50%;
+    width: 1100px;
+    height: 700px;
+    transform: translateX(-50%);
+    background:
+      radial-gradient(ellipse at 28% 45%, rgba(61, 99, 255, 0.24), transparent 58%),
+      radial-gradient(ellipse at 72% 30%, rgba(139, 232, 208, 0.13), transparent 55%);
+    filter: blur(10px);
+    pointer-events: none;
+  }
+  .hero-grid {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+    gap: 56px;
+    align-items: center;
+  }
+  .eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 26px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .eyebrow .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--mint);
+    box-shadow: 0 0 12px rgba(139, 232, 208, 0.8);
+    animation: pulse 2.8s ease-in-out infinite;
+  }
+  .eyebrow .sep { color: rgba(147, 160, 180, 0.5); }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.8); }
+  }
+
+  h1 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: clamp(34px, 3.9vw, 56px);
+    font-weight: 700;
+    line-height: 1.22;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
+  }
+  h1 .accent {
+    position: relative;
+    isolation: isolate;
+    color: var(--mint);
+    white-space: nowrap;
+  }
+  h1 .accent::after {
+    content: "";
+    position: absolute;
+    left: -2px;
+    right: -4px;
+    bottom: 6px;
+    height: 12px;
+    background: var(--blue);
+    opacity: 0.35;
+    z-index: -1;
+    transform: skewX(-12deg);
+  }
+  .lede {
+    max-width: 33em;
+    margin: 28px 0 0;
+    font-size: 16.5px;
+    line-height: 1.85;
+    color: var(--paper-dim);
+  }
+  .lede strong { color: var(--paper); font-weight: 500; }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 34px;
+  }
+  .hero-meta {
+    margin: 18px 0 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+  }
+  .hero-meta b { color: var(--paper-dim); font-weight: 400; }
+
+  .hero-points {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 30px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .hero-points li {
+    padding: 6px 11px;
+    border: 1px solid var(--line-soft);
+    border-radius: 999px;
+    background: rgba(244, 240, 230, 0.02);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+
+  .hero-visual {
+    position: relative;
+    padding: 26px 0 32px 18px;
+  }
+  .mono-side {
+    position: absolute;
+    top: 50%;
+    right: -46px;
+    transform: translateY(-50%) rotate(90deg);
+    transform-origin: center;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.42em;
+    color: rgba(147, 160, 180, 0.36);
+    white-space: nowrap;
+  }
+  .shot-frame {
+    position: relative;
+    margin: 0;
+    border: 1px solid rgba(244, 240, 230, 0.2);
+    border-radius: 14px;
+    background: #0d1320;
+    box-shadow:
+      0 40px 90px -30px rgba(0, 0, 0, 0.9),
+      0 0 0 1px rgba(6, 9, 16, 0.8),
+      0 0 80px -20px rgba(61, 99, 255, 0.28);
+    overflow: hidden;
+  }
+  .shot-frame::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    pointer-events: none;
+  }
+  .shot-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 12px;
+    border-bottom: 1px solid rgba(244, 240, 230, 0.1);
+    background: linear-gradient(180deg, #101827, #0b111c);
+  }
+  .shot-bar span {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: rgba(244, 240, 230, 0.22);
+  }
+  .shot-bar span:nth-child(1) { background: rgba(255, 107, 74, 0.7); }
+  .shot-bar span:nth-child(2) { background: rgba(232, 183, 108, 0.7); }
+  .shot-bar span:nth-child(3) { background: rgba(139, 232, 208, 0.7); }
+  .shot-bar em {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-style: normal;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .hero-shot {
+    transform: perspective(1400px) rotateY(-6deg) rotateX(2.4deg);
+    transition: transform 0.8s var(--ease);
+  }
+  .hero-shot:hover { transform: perspective(1400px) rotateY(-1deg) rotateX(0deg); }
+  .hero-shot img { width: 100%; height: auto; }
+
+  .float-card {
+    position: absolute;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    padding: 11px 14px;
+    border: 1px solid rgba(244, 240, 230, 0.16);
+    border-radius: 10px;
+    background: rgba(10, 15, 26, 0.88);
+    box-shadow: 0 16px 40px -18px rgba(0, 0, 0, 0.9);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    animation: floaty 6s ease-in-out infinite;
+  }
+  .float-card span {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--mint);
+    letter-spacing: 0.04em;
+  }
+  .float-card small {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .fc-1 { top: 6px; left: -12px; animation-delay: -1.2s; }
+  .fc-2 { bottom: 74px; right: -18px; animation-delay: -3.4s; }
+  .fc-3 { bottom: 8px; left: 34px; animation-delay: -2s; }
+  @keyframes floaty {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-7px); }
+  }
+
+  /* ---------- marquee ---------- */
+
+  .marquee {
+    position: relative;
+    z-index: 2;
+    margin-top: 74px;
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--line-soft);
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  }
+  .marquee-track {
+    display: flex;
+    width: max-content;
+    animation: scroll 34s linear infinite;
+  }
+  .marquee:hover .marquee-track { animation-play-state: paused; }
+  .marquee-track span {
+    padding: 16px 26px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .marquee-track span::after {
+    content: "/";
+    margin-left: 52px;
+    color: rgba(147, 160, 180, 0.28);
+  }
+  @keyframes scroll {
+    to { transform: translateX(-50%); }
+  }
+
+  /* ---------- sections ---------- */
+
+  .section {
+    position: relative;
+    padding: 112px 0;
+  }
+  .section-alt {
+    background: linear-gradient(180deg, rgba(14, 21, 36, 0.55), rgba(6, 9, 16, 0));
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .section-head {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 48px;
+    align-items: end;
+    margin-bottom: 54px;
+  }
+  .section-head .index {
+    display: inline-block;
+    margin-bottom: 18px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.2em;
+    color: var(--mint);
+  }
+  .section-head h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: clamp(30px, 3.4vw, 46px);
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+  }
+  .section-head h2 em {
+    font-family: var(--display);
+    font-style: italic;
+    font-weight: 400;
+    color: var(--mint);
+    letter-spacing: 0;
+  }
+  .section-head p {
+    max-width: 34em;
+    margin: 0 0 6px;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.9;
+  }
+
+  /* ---------- features ---------- */
+
+  .feature-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1px;
+    border: 1px solid var(--line-soft);
+    background: var(--line-soft);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .card {
+    position: relative;
+    min-height: 280px;
+    padding: 32px 30px;
+    background:
+      linear-gradient(180deg, rgba(14, 21, 36, 0.92), rgba(9, 14, 24, 0.96));
+    transition: background 0.35s ease, transform 0.35s var(--ease);
+  }
+  .card::before {
+    content: "";
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    width: 10px;
+    height: 10px;
+    border-top: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    transition: border-color 0.3s ease;
+  }
+  .card:hover { background: linear-gradient(180deg, rgba(20, 30, 52, 0.96), rgba(11, 17, 30, 0.98)); }
+  .card:hover::before { border-color: var(--mint); }
+  .card .card-no {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    color: rgba(147, 160, 180, 0.62);
+  }
+  .card .icon {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    margin: 26px 0 22px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: rgba(244, 240, 230, 0.025);
+    color: var(--mint);
+    transition: border-color 0.3s ease, background 0.3s ease, transform 0.4s var(--ease);
+  }
+  .card:hover .icon {
+    border-color: rgba(139, 232, 208, 0.5);
+    background: var(--mint-soft);
+    transform: translateY(-3px);
+  }
+  .card .icon svg { width: 20px; height: 20px; }
+  .card h3 {
+    margin: 0 0 10px;
+    font-size: 17px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .card p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.85;
+  }
+  .card .tag {
+    display: inline-block;
+    margin-top: 18px;
+    padding: 3px 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
+    color: rgba(147, 160, 180, 0.8);
+  }
+
+  /* ---------- gallery ---------- */
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 18px;
+  }
+  .tab {
+    padding: 9px 15px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+  }
+  .tab:hover { color: var(--paper); border-color: var(--line); }
+  .tab[aria-selected="true"] {
+    color: var(--ink);
+    background: var(--mint);
+    border-color: var(--mint);
+  }
+  .gallery {
+    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #0b111c;
+    overflow: hidden;
+    box-shadow: 0 36px 80px -40px rgba(0, 0, 0, 0.9);
+  }
+  .gallery-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    height: 38px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line-soft);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+  }
+  .gallery-top .live {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .gallery-top .live::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mint);
+  }
+  .gallery img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    transition: opacity 0.25s ease;
+  }
+  .gallery img.is-switching { opacity: 0.25; }
+
+  /* ---------- flow ---------- */
+
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--line);
+  }
+  .steps li {
+    position: relative;
+    padding: 30px 26px 34px;
+    border-right: 1px solid var(--line-soft);
+  }
+  .steps li:last-child { border-right: 0; }
+  .steps li::before {
+    content: "";
+    position: absolute;
+    top: -4px;
+    left: 26px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 1px solid var(--mint);
+    transition: background 0.3s ease;
+  }
+  .steps li:hover::before { background: var(--mint); }
+  .steps .num {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    color: var(--mint);
+  }
+  .steps h3 {
+    margin: 14px 0 10px;
+    font-size: 18px;
+    font-weight: 500;
+  }
+  .steps p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.8;
+  }
+  .steps .code {
+    display: block;
+    margin-top: 16px;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    color: rgba(147, 160, 180, 0.7);
+  }
+
+  /* ---------- download ---------- */
+
+  .download-panel {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 0;
+    border: 1px solid rgba(244, 240, 230, 0.2);
+    border-radius: 22px;
+    background:
+      radial-gradient(ellipse at 82% 18%, rgba(61, 99, 255, 0.28), transparent 52%),
+      linear-gradient(135deg, #0c1424, #080d17 65%);
+    overflow: hidden;
+    box-shadow: 0 50px 100px -50px rgba(0, 0, 0, 0.95);
+  }
+  .download-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: repeating-linear-gradient(
+      -45deg,
+      transparent,
+      transparent 9px,
+      rgba(244, 240, 230, 0.025) 9px,
+      rgba(244, 240, 230, 0.025) 10px
+    );
+    pointer-events: none;
+  }
+  .dl-copy {
+    position: relative;
+    z-index: 2;
+    padding: 54px 50px 46px;
+  }
+  .dl-copy h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: clamp(32px, 3.5vw, 48px);
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+  .dl-copy h2 em {
+    font-family: var(--display);
+    font-style: italic;
+    font-weight: 400;
+    color: var(--mint);
+  }
+  .dl-copy > p {
+    max-width: 30em;
+    margin: 20px 0 0;
+    color: var(--muted);
+    font-size: 14.5px;
+    line-height: 1.9;
+  }
+  .dl-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 30px;
+  }
+  .dl-meta {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+    margin: 36px 0 0;
+    padding: 22px 0 0;
+    border-top: 1px solid var(--line-soft);
+  }
+  .dl-meta dt {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.16em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .dl-meta dd {
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    color: var(--paper-dim);
+    word-break: break-all;
+  }
+  .sha {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 18px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    background: rgba(6, 9, 16, 0.5);
+  }
+  .sha span {
+    flex: none;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+  }
+  .sha code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--paper-dim);
+  }
+  .sha button {
+    flex: none;
+    margin-left: auto;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--paper-dim);
+    font-family: var(--mono);
+    font-size: 10px;
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease;
+  }
+  .sha button:hover { color: var(--mint); border-color: var(--mint); }
+  .fine {
+    margin: 16px 0 0;
+    font-size: 11.5px;
+    line-height: 1.7;
+    color: rgba(147, 160, 180, 0.8);
+  }
+
+  .dl-art {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 26px;
+    min-height: 420px;
+    padding: 40px;
+    border-left: 1px solid var(--line-soft);
+  }
+  .logo-tile {
+    width: min(230px, 72%);
+    padding: 20px;
+    background: var(--paper);
+    border-radius: 26px;
+    box-shadow: 0 30px 70px -30px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.1);
+    transform: rotate(-3deg);
+    transition: transform 0.6s var(--ease);
+  }
+  .logo-tile:hover { transform: rotate(0deg) scale(1.02); }
+  .logo-tile img { width: 100%; height: auto; }
+  .dl-stamp {
+    font-family: var(--mono);
+    font-size: 9px;
+    line-height: 1.9;
+    letter-spacing: 0.3em;
+    text-align: center;
+    color: rgba(147, 160, 180, 0.72);
+  }
+
+  /* ---------- faq ---------- */
+
+  .faq-list {
+    border-top: 1px solid var(--line);
+  }
+  .faq-item {
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .faq-item summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 22px 4px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 15.5px;
+    color: var(--paper-dim);
+    transition: color 0.2s ease;
+  }
+  .faq-item summary::-webkit-details-marker { display: none; }
+  .faq-item summary:hover { color: var(--paper); }
+  .faq-item summary .plus {
+    position: relative;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    transition: border-color 0.25s ease, transform 0.3s var(--ease);
+  }
+  .faq-item summary .plus::before,
+  .faq-item summary .plus::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 7px;
+    height: 1px;
+    background: var(--muted);
+    transform: translate(-50%, -50%);
+  }
+  .faq-item summary .plus::after { transform: translate(-50%, -50%) rotate(90deg); transition: transform 0.3s var(--ease); }
+  .faq-item[open] summary .plus { border-color: var(--mint); transform: rotate(180deg); }
+  .faq-item[open] summary .plus::after { transform: translate(-50%, -50%) rotate(0deg); }
+  .faq-item p {
+    max-width: 64em;
+    margin: 0;
+    padding: 0 44px 24px 4px;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.9;
+  }
+
+  /* ---------- footer ---------- */
+
+  .site-footer {
+    padding: 54px 0 34px;
+    border-top: 1px solid var(--line-soft);
+  }
+  .footer-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 40px;
+    flex-wrap: wrap;
+  }
+  .footer-brand {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+  }
+  .footer-brand .brand-mark { width: 36px; height: 36px; border-radius: 9px; }
+  .footer-brand strong {
+    display: block;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+  }
+  .footer-brand small {
+    display: block;
+    margin-top: 3px;
+    font-family: var(--mono);
+    font-size: 8.5px;
+    letter-spacing: 0.18em;
+    color: var(--muted);
+  }
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .footer-links a:hover { color: var(--mint); }
+  .footer-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    margin-top: 42px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line-soft);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+    color: rgba(147, 160, 180, 0.62);
+  }
+
+  /* ---------- reveal ---------- */
+
+  .reveal {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity 0.8s var(--ease), transform 0.8s var(--ease);
+    transition-delay: var(--d, 0ms);
+  }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+    .reveal { opacity: 1; transform: none; }
+  }
+
+  /* ---------- responsive ---------- */
+
+  @media (max-width: 1080px) {
+    .hero-grid { grid-template-columns: 1fr; gap: 54px; }
+    .hero-visual { max-width: 760px; padding-left: 0; }
+    .mono-side { display: none; }
+    .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .section-head { grid-template-columns: 1fr; gap: 20px; }
+    .download-panel { grid-template-columns: 1fr; }
+    .dl-art { min-height: 300px; border-left: 0; border-top: 1px solid var(--line-soft); }
+    .dl-art .logo-tile { width: 150px; }
+  }
+
+  @media (max-width: 820px) {
+    .nav { display: none; }
+    .header-inner { height: 68px; }
+    .hero { padding-top: 118px; }
+    .hero-actions .btn { flex: 1 1 auto; }
+    .float-card { display: none; }
+    .hero-shot { transform: none; }
+    .section { padding: 82px 0; }
+    .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .steps li:nth-child(2) { border-right: 0; }
+    .steps li:nth-child(1), .steps li:nth-child(2) { border-bottom: 1px solid var(--line-soft); }
+    .dl-copy { padding: 40px 28px 34px; }
+    .dl-meta { grid-template-columns: 1fr 1fr; }
+  }
+
+  @media (max-width: 560px) {
+    .wrap { width: calc(100% - 32px); }
+    h1 { font-size: clamp(32px, 9vw, 40px); letter-spacing: -0.04em; }
+    .lede { font-size: 15px; }
+    .feature-grid { grid-template-columns: 1fr; }
+    .card { min-height: 0; padding: 26px 24px; }
+    .tabs { gap: 4px; }
+    .tab { padding: 8px 10px; font-size: 10.5px; }
+    .gallery img { aspect-ratio: auto; }
+    .steps { grid-template-columns: 1fr; }
+    .steps li { border-right: 0; border-bottom: 1px solid var(--line-soft); }
+    .steps li:last-child { border-bottom: 0; }
+    .dl-meta { grid-template-columns: 1fr; gap: 14px; }
+    .sha code { font-size: 9px; }
+    .footer-bottom { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要内容</a>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="site-header" id="top">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top" aria-label="A4S 首页">
+      <span class="brand-mark"><img src="assets/logo.png" alt="" /></span>
+      <span class="brand-type">A4S<span>AGENT FOR STUDENTS</span></span>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="#capabilities">能力</a>
+      <a href="#interface">界面</a>
+      <a href="#flow">工作流</a>
+      <a href="#download">下载</a>
+      <a class="nav-gh" href="https://github.com/dragonFtop/A4S" target="_blank" rel="noreferrer">
+        GitHub
+        <svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 9L9 3M9 3H4M9 3V8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </nav>
+    <a class="btn small" href="https://github.com/dragonFtop/A4S/releases/latest">下载</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">
+          <span class="dot"></span>
+          LOCAL-FIRST STUDY OS
+          <span class="sep">/</span>
+          v0.2.0
+        </p>
+        <h1>把一学期的资料，<br />变成<span class="accent">会回答</span>的知识库。</h1>
+        <p class="lede">
+          A4S 把 PDF、课件、讲义与笔记收进一个本地知识库。提问带来源，练习能判分，错题按 FSRS 回到你面前——
+          <strong>资料不离开这台电脑。</strong>
+        </p>
+        <div class="hero-actions">
+          <a class="btn big" href="https://github.com/dragonFtop/A4S/releases/latest">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M3 12.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            下载 Windows 版
+          </a>
+          <a class="btn big ghost" href="https://github.com/dragonFtop/A4S" target="_blank" rel="noreferrer">
+            查看源码
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12L12 4M12 4H6M12 4v6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </div>
+        <p class="hero-meta"><b>Windows 10 1809+ / 11 x64</b> · 双击安装即用 · 无需 Python / Node</p>
+        <ul class="hero-points" aria-label="产品特性">
+          <li>本地 SQLite</li>
+          <li>FTS5 + 向量检索</li>
+          <li>回答带来源角标</li>
+          <li>FSRS 复习</li>
+        </ul>
+      </div>
+
+      <div class="hero-visual">
+        <span class="mono-side" aria-hidden="true">LOCAL / FIRST / STUDY / OS</span>
+        <figure class="shot-frame hero-shot">
+          <div class="shot-bar" aria-hidden="true"><span></span><span></span><span></span><em>A4S — overview</em></div>
+          <img src="screenshots/08-overview-dark.png" alt="A4S 深色模式学习概览界面" width="1440" height="900" />
+        </figure>
+        <div class="float-card fc-1"><span>100%</span><small>数据留在本机</small></div>
+        <div class="float-card fc-2"><span>FTS5 + VEC</span><small>双路召回</small></div>
+        <div class="float-card fc-3"><span>FSRS</span><small>到期复习</small></div>
+      </div>
+    </div>
+
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <span>PDF</span><span>DOCX</span><span>PPTX</span><span>MARKDOWN</span><span>扫描件</span><span>FTS5</span><span>SQLITE-VEC</span><span>FSRS</span>
+        <span>PDF</span><span>DOCX</span><span>PPTX</span><span>MARKDOWN</span><span>扫描件</span><span>FTS5</span><span>SQLITE-VEC</span><span>FSRS</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="capabilities">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <span class="index">[ 01 ] CAPABILITIES</span>
+          <h2>从资料到掌握，<br /><em>一条闭环。</em></h2>
+        </div>
+        <p>
+          不是又一个聊天框。A4S 把入库、检索、出题、判分、错题与回顾串成一条可验证的学习流水线，
+          每一步都有据可查。
+        </p>
+      </div>
+
+      <div class="feature-grid">
+        <article class="card reveal" style="--d: 0ms">
+          <span class="card-no">01 / LIBRARY</span>
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5A2.5 2.5 0 016.5 3H19v18H6.5A2.5 2.5 0 004 18.5v-13z" stroke="currentColor" stroke-width="1.5"/><path d="M8 7h7M8 11h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </span>
+          <h3>资料入库</h3>
+          <p>PDF、Word、PPTX、PPT、Markdown 与粘贴文本统一入库；同库按内容指纹去重，扫描版 PDF 可由视觉模型逐页转写。</p>
+          <span class="tag">PDF · PPTX · MD · OCR</span>
+        </article>
+
+        <article class="card reveal" style="--d: 70ms">
+          <span class="card-no">02 / ASK</span>
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 5h16v11H9l-5 4V5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 9h8M8 12.5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </span>
+          <h3>有出处的问答</h3>
+          <p>向量与全文双路召回，回答带 <span style="font-family: var(--mono); color: var(--mint);">[n]</span> 角标，点开即可核对原文；问题涉及其他知识库时自动路由。</p>
+          <span class="tag">RRF · CITATIONS</span>
+        </article>
+
+        <article class="card reveal" style="--d: 140ms">
+          <span class="card-no">03 / PRACTICE</span>
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><rect x="5" y="3" width="14" height="18" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8.5 8.5l1.5 1.5 2.5-2.5M8.5 14l1.5 1.5 2.5-2.5M15 9h2M15 15h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <h3>出题与判分</h3>
+          <p>单选、多选、判断、简答四种题型；按知识库、文档或近 N 天出题，客观题自动判分，每题附解析与来源校验。</p>
+          <span class="tag">1–30 QUESTIONS</span>
+        </article>
+
+        <article class="card reveal" style="--d: 0ms">
+          <span class="card-no">04 / REVIEW</span>
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 108-8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 4v4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <h3>错题与 FSRS</h3>
+          <p>答错自动收录并去重计数；新错题次日进入到期队列，按 FSRS 推进间隔，掌握后一键移出。</p>
+          <span class="tag">SPACED REPETITION</span>
+        </article>
+
+        <article class="card reveal" style="--d: 70ms">
+          <span class="card-no">05 / NOTES</span>
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 20l4-1 10-10-3-3L5 16l-1 4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 6.5l3 3" stroke="currentColor" stroke-width="1.5"/><path d="M16 4l1.5-1.5a1.8 1.8 0 012.5 2.5L18.5 6.5" stroke="currentColor" stroke-width="1.5"/></svg>
+          </span>
+          <h3>结构化笔记</h3>
+          <p>从资料片段、粘贴文本或上传文件起草；章节摘要、概念卡、代码笔记、公式清单四种模板，草稿与定稿两态。</p>
+          <span class="tag">MARKDOWN · PREVIEW</span>
+        </article>
+
+        <article class="card reveal" style="--d: 140ms">
+          <span class="card-no">06 / RECAP</span>
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4 9l6-4 6 7 6-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity=".45"/></svg>
+          </span>
+          <h3>阶段回顾</h3>
+          <p>聚合 7 / 14 / 30 天的资料与练习，输出新增资料、练习情况、错题整理、薄弱点与复习建议，可邮件推送。</p>
+          <span class="tag">WEEKLY DIGEST</span>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="interface">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <span class="index">[ 02 ] INTERFACE</span>
+          <h2>看得见的<br /><em>工作流。</em></h2>
+        </div>
+        <p>
+          从概览到问答、练习、错题本与笔记，每个页面只做一件事。
+          切换下面的标签，看看它在真实使用中的样子。
+        </p>
+      </div>
+
+      <div class="tabs reveal" role="tablist" aria-label="界面预览">
+        <button class="tab" role="tab" aria-selected="true" data-shot="screenshots/01-overview.png" data-alt="A4S 学习概览">概览</button>
+        <button class="tab" role="tab" aria-selected="false" data-shot="screenshots/03-chat.png" data-alt="A4S 带来源的问答界面">问答</button>
+        <button class="tab" role="tab" aria-selected="false" data-shot="screenshots/04-practice.png" data-alt="A4S 练习与判分界面">练习</button>
+        <button class="tab" role="tab" aria-selected="false" data-shot="screenshots/05-wrongbook.png" data-alt="A4S 错题本界面">错题本</button>
+        <button class="tab" role="tab" aria-selected="false" data-shot="screenshots/09-notes.png" data-alt="A4S 笔记界面">笔记</button>
+      </div>
+
+      <figure class="gallery reveal">
+        <div class="gallery-top">
+          <span class="live">LIVE PREVIEW</span>
+          <span>1440 × 900 / A4S DESKTOP</span>
+        </div>
+        <img id="shot" src="screenshots/01-overview.png" alt="A4S 学习概览" width="1440" height="900" />
+      </figure>
+    </div>
+  </section>
+
+  <section class="section" id="flow">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <span class="index">[ 03 ] WORKFLOW</span>
+          <h2>四步，<br /><em>把书读薄。</em></h2>
+        </div>
+        <p>没有复杂配置，也不要求改变学习习惯。导入你已有的资料，剩下的交给检索、出题与复习节奏。</p>
+      </div>
+
+      <ol class="steps reveal">
+        <li>
+          <span class="num">STEP 01</span>
+          <h3>导入</h3>
+          <p>拖入 PDF、课件或笔记，或直接粘贴正文。重复文件自动跳过。</p>
+          <span class="code">PDF / DOCX / PPTX / MD</span>
+        </li>
+        <li>
+          <span class="num">STEP 02</span>
+          <h3>建索引</h3>
+          <p>本地嵌入模型切分与向量化，全文与向量索引同时就绪。</p>
+          <span class="code">BGE + FTS5 + SQLITE-VEC</span>
+        </li>
+        <li>
+          <span class="num">STEP 03</span>
+          <h3>提问 / 出题</h3>
+          <p>基于当前知识库提问，或圈定范围生成一套带解析的练习。</p>
+          <span class="code">CITED ANSWERS / QUIZ</span>
+        </li>
+        <li>
+          <span class="num">STEP 04</span>
+          <h3>复习</h3>
+          <p>错题进入 FSRS 队列，按到期节奏回顾，直到真正掌握。</p>
+          <span class="code">FSRS / RECAP</span>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section" id="download">
+    <div class="wrap">
+      <div class="download-panel reveal">
+        <div class="dl-copy">
+          <span class="index">[ 04 ] DOWNLOAD</span>
+          <h2>把这个学期，<br /><em>装进你的电脑。</em></h2>
+          <p>
+            当前版本为 Windows 桌面版。安装后双击 A4S 即可使用，后端随应用启动和退出，
+            不需要命令行，也不需要安装 Python 或 Node。
+          </p>
+          <div class="dl-actions">
+            <a class="btn big" href="https://github.com/dragonFtop/A4S/releases/latest">
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M3 12.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              前往 Release 下载
+            </a>
+            <a class="btn big ghost" href="https://github.com/dragonFtop/A4S" target="_blank" rel="noreferrer">GitHub 仓库</a>
+          </div>
+
+          <dl class="dl-meta">
+            <div>
+              <dt>Installer</dt>
+              <dd>A4S_0.2.0_x64-setup.exe</dd>
+            </div>
+            <div>
+              <dt>Size</dt>
+              <dd>263.9 MB</dd>
+            </div>
+            <div>
+              <dt>System</dt>
+              <dd>Windows 10 1809+ / 11 x64</dd>
+            </div>
+          </dl>
+
+          <div class="sha">
+            <span>SHA256</span>
+            <code>74553A93E3BBC9B88DC1238173276599988CE203F83A41220359705A6F24B650</code>
+            <button type="button" data-copy="74553A93E3BBC9B88DC1238173276599988CE203F83A41220359705A6F24B650">复制</button>
+          </div>
+          <p class="fine">
+            安装包未做代码签名，SmartScreen 可能提示「未知发布者」，选择「更多信息 → 仍要运行」即可。
+            首次使用本地嵌入模型时需要联网下载。
+          </p>
+        </div>
+
+        <div class="dl-art">
+          <div class="logo-tile"><img src="assets/logo.png" alt="A4S 标志" /></div>
+          <span class="dl-stamp">LOCAL<br />FIRST<br />STUDY OS</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <span class="index">[ 05 ] FAQ</span>
+          <h2>几个常见问题。</h2>
+        </div>
+        <p>如果这里没有答案，可以在 GitHub Issues 里提问。</p>
+      </div>
+
+      <div class="faq-list reveal">
+        <details class="faq-item">
+          <summary>我的资料会被上传吗？<span class="plus" aria-hidden="true"></span></summary>
+          <p>不会。资料、笔记、练习与报告都保存在本机，只有调用模型生成回答、题目或回顾时才会联网。</p>
+        </details>
+        <details class="faq-item">
+          <summary>需要自己准备模型吗？<span class="plus" aria-hidden="true"></span></summary>
+          <p>问答、出题与回顾需要一个 OpenAI 兼容的模型服务（DeepSeek、通义、OpenAI、Moonshot 等），在「设置」里填写 Base URL、API Key 与模型名即可。Embedding 默认使用本地 BGE，无需额外配置。</p>
+        </details>
+        <details class="faq-item">
+          <summary>支持 macOS / Linux 吗？<span class="plus" aria-hidden="true"></span></summary>
+          <p>目前只提供 Windows x64 安装包。项目本身是跨平台的，macOS / Linux 可以按仓库文档从源码运行。</p>
+        </details>
+        <details class="faq-item">
+          <summary>扫描版 PDF 能导入吗？<span class="plus" aria-hidden="true"></span></summary>
+          <p>可以。内置解析器会把页面渲染后交给支持视图解析的视觉模型逐页转写，最多 40 页；没有配置视觉模型时会明确报错，不会产生空片段。</p>
+        </details>
+        <details class="faq-item">
+          <summary>为什么安装时会被 SmartScreen 拦截？<span class="plus" aria-hidden="true"></span></summary>
+          <p>安装包尚未进行代码签名，Windows 会把它识别为「未知发布者」。选择「更多信息 → 仍要运行」即可安装。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-top">
+      <div class="footer-brand">
+        <span class="brand-mark"><img src="assets/logo.png" alt="" /></span>
+        <div>
+          <strong>A4S</strong>
+          <small>AGENT FOR STUDENTS</small>
+        </div>
+      </div>
+      <nav class="footer-links" aria-label="页脚导航">
+        <a href="#capabilities">能力</a>
+        <a href="#interface">界面</a>
+        <a href="#download">下载</a>
+        <a href="https://github.com/dragonFtop/A4S" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/dragonFtop/A4S/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/dragonFtop/A4S/issues" target="_blank" rel="noreferrer">Issues</a>
+      </nav>
+    </div>
+    <div class="footer-bottom">
+      <span>© <span id="year">2026</span> A4S · LOCAL-FIRST STUDY OS</span>
+      <span>BUILT WITH FASTAPI · REACT · TAURI · SQLITE</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var header = document.querySelector('.site-header');
+    var onScroll = function () {
+      if (window.scrollY > 12) header.classList.add('is-scrolled');
+      else header.classList.remove('is-scrolled');
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var reveals = document.querySelectorAll('.reveal');
+    if (reduce || !('IntersectionObserver' in window)) {
+      reveals.forEach(function (el) { el.classList.add('in'); });
+    } else {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('in');
+            io.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
+      reveals.forEach(function (el) { io.observe(el); });
+    }
+
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+    var shot = document.getElementById('shot');
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        tabs.forEach(function (t) { t.setAttribute('aria-selected', 'false'); });
+        tab.setAttribute('aria-selected', 'true');
+        shot.classList.add('is-switching');
+        var next = new Image();
+        next.onload = function () {
+          shot.src = tab.dataset.shot;
+          shot.alt = tab.dataset.alt;
+          shot.classList.remove('is-switching');
+        };
+        next.onerror = function () {
+          shot.src = tab.dataset.shot;
+          shot.alt = tab.dataset.alt;
+          shot.classList.remove('is-switching');
+        };
+        next.src = tab.dataset.shot;
+      });
+    });
+
+    var copyBtn = document.querySelector('[data-copy]');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var text = copyBtn.getAttribute('data-copy');
+        var done = function () {
+          var old = copyBtn.textContent;
+          copyBtn.textContent = '已复制';
+          setTimeout(function () { copyBtn.textContent = old; }, 1600);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () {});
+        } else {
+          var input = document.createElement('textarea');
+          input.value = text;
+          document.body.appendChild(input);
+          input.select();
+          try { document.execCommand('copy'); done(); } catch (e) {}
+          document.body.removeChild(input);
+        }
+      });
+    }
+
+    document.getElementById('year').textContent = new Date().getFullYear();
+  })();
+</script>
+</body>
+</html>
