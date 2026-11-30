@@ -21,6 +21,9 @@
   <img alt="windows" src="https://img.shields.io/badge/Desktop-Windows%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" />
   <img alt="status" src="https://img.shields.io/badge/status-active-22C55E?style=flat-square" />
   <img alt="prs" src="https://img.shields.io/badge/PRs-welcome-8B5CF6?style=flat-square" />
+  <img alt="prs" src="https://img.shields.io/badge/PRs-welcome-8B5CF6?style=flat-square" />
+  <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" />
+  
 </p>
 
 <p align="center">
@@ -221,3 +224,7 @@
 - **模型输出需容错**：所有解析路径都有校验（来源编号白名单、答案归一化、JSON 容错），但极端情况下可能少出几道题。
 - **桌面版仅 Windows x64**：安装包未做代码签名，SmartScreen 可能提示「未知发布者」；macOS / Linux 没有现成安装包。
 - **移动端是响应式适配**：窄屏可用，但没有独立的移动 App，也不做手势与离线缓存。
+
+## 许可证
+本项目采用 MIT 开源许可证，详见 [LICENSE](./LICENSE) 文件。
+
