@@ -1,8 +1,10 @@
-"""设置接口：读取、保存、连通性测试（对应 PRD FR-09）。
+"""设置接口：LLM / SMTP / 定时回顾 / 默认嵌入（PRD_v2 §5、§6）。
 
-职责边界：
-- 只做"配置的读写与体检"，不承载任何业务逻辑；
-- 写盘交给 infrastructure.config_store，保证单一配置源。
+职责边界
+--------
+- 只做「配置的读写与连接体检」，不承载业务逻辑；
+- 写盘交给 infrastructure.config_store，保证 .env 仍是唯一配置源；
+- 全局索引维度重建已删除：维度属于每个 KB，由 `/kbs/{id}/rebuild` 负责。
 """
 
 from __future__ import annotations
@@ -10,205 +12,168 @@ from __future__ import annotations
 import smtplib
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException
 
-from shared.config import APP_VERSION, ROOT_DIR, settings
-from shared.infrastructure.config_store import (
-    ConfigWriteError,
-    ENV_PATH,
-    merged_values,
-    save_settings,
+from shared.config import settings
+from shared.infrastructure.config_store import ConfigWriteError, save_settings
+from shared.infrastructure.llm.openai_compat import OpenAICompatibleLLM
+from shared.schemas.settings import (
+    EmbeddingDefaultsOut,
+    LlmSettingsOut,
+    SchedulerSettingsOut,
+    SettingsIn,
+    SettingsOut,
+    SmtpSettingsOut,
 )
-from shared.infrastructure.db.session import get_db
-from shared.infrastructure.llm.bge_local import EMBEDDING_PROVIDERS, build_embedding_for
-from shared.infrastructure.llm.openai_compat import LLM_PRESETS, OpenAICompatibleLLM
-from shared.schemas.settings import ConnectionTestRequest, SettingsUpdate, TestMailRequest
-import shared.services.index_service as index_service
-from shared.services.index_service import RebuildError
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
+# 接口字段 -> 扁平配置键。嵌套入参按组拍平后再交给 config_store。
+_GROUP_MAPS: dict[str, dict[str, str]] = {
+    "llm": {
+        "provider": "llm_provider",
+        "base_url": "llm_base_url",
+        "model": "llm_model",
+        "temperature": "llm_temperature",
+        "timeout": "llm_timeout",
+        "api_key": "llm_api_key",
+    },
+    "smtp": {
+        "host": "smtp_host",
+        "port": "smtp_port",
+        "use_ssl": "smtp_use_ssl",
+        "user": "smtp_user",
+        "password": "smtp_password",
+        "from_addr": "smtp_from",
+        "to": "smtp_to",
+    },
+    "scheduler": {
+        "enabled": "scheduler_enabled",
+        "day_of_week": "scheduler_cron_day_of_week",
+        "hour": "scheduler_cron_hour",
+        "minute": "scheduler_cron_minute",
+    },
+    "embedding_defaults": {
+        "provider": "embedding_provider",
+        "model": "embedding_model",
+        "dimension": "embedding_dimension",
+        "base_url": "embedding_base_url",
+        "api_key": "embedding_api_key",
+    },
+}
 
-def _mask(value: str) -> str:
-    if not value:
-        return ""
-    if len(value) <= 8:
-        return "***"
-    return f"{value[:3]}***{value[-3:]}"
-
-
-def _snapshot() -> dict[str, Any]:
-    """当前生效配置的对外视图（密钥打码）。"""
-    return {
-        "llm": {
-            "provider": settings.llm_provider,
-            "base_url": settings.llm_base_url,
-            "model": settings.llm_model,
-            "temperature": settings.llm_temperature,
-            "timeout": settings.llm_timeout,
-            "api_key": _mask(settings.llm_api_key),
-            "configured": settings.llm_configured,
-        },
-        "embedding": {
-            "provider": settings.embedding_provider,
-            "model": settings.embedding_model,
-            "base_url": settings.embedding_base_url,
-            "dimension": settings.embedding_dimension,
-            "api_key": _mask(settings.embedding_api_key),
-            "configured": settings.embedding_provider == "local"
-            or bool(settings.embedding_base_url and settings.embedding_api_key),
-        },
-        "smtp": {
-            "host": settings.smtp_host,
-            "port": settings.smtp_port,
-            "use_ssl": settings.smtp_use_ssl,
-            "user": settings.smtp_user,
-            "password": _mask(settings.smtp_password),
-            "from_addr": settings.smtp_from,
-            "to": settings.smtp_to,
-            "configured": settings.smtp_configured,
-        },
-        "scheduler": {
-            "enabled": settings.scheduler_enabled,
-            "day_of_week": settings.scheduler_cron_day_of_week,
-            "hour": settings.scheduler_cron_hour,
-            "minute": settings.scheduler_cron_minute,
-            **_scheduler_runtime(),
-        },
-        "runtime": {
-            "app_env": settings.app_env,
-            "version": APP_VERSION,
-            "database_url": _mask_database_url(settings.database_url),
-            "data_dir": str(ROOT_DIR / "backend" / "data"),
-            "env_file": str(ENV_PATH),
-            "env_file_exists": ENV_PATH.exists(),
-        },
-        # 前端下拉框的可选项：主名即可，别名（bge / openai）仍能被后端识别
-        "llm_providers": list(LLM_PRESETS),
-        "embedding_providers": ["local", "cloud"],
-        "llm_presets": [
-            {"provider": key, **value} for key, value in LLM_PRESETS.items()
-        ],
-    }
+_SECRET_KEYS: frozenset[str] = frozenset(
+    {"llm_api_key", "smtp_password", "embedding_api_key"}
+)
 
 
-def _mask_database_url(url: str) -> str:
-    """数据库连接串可能含密码，展示时去掉。"""
-    if "@" in url and "://" in url:
-        scheme, rest = url.split("://", 1)
-        return f"{scheme}://***@{rest.split('@', 1)[1]}"
-    return url
+def _snapshot() -> SettingsOut:
+    """当前生效配置的对外视图：密钥只回「是否已配置」。"""
+    return SettingsOut(
+        llm=LlmSettingsOut(
+            provider=settings.llm_provider,
+            base_url=settings.llm_base_url,
+            model=settings.llm_model,
+            temperature=settings.llm_temperature,
+            timeout=settings.llm_timeout,
+            api_key_set=bool(settings.llm_api_key),
+        ),
+        smtp=SmtpSettingsOut(
+            host=settings.smtp_host,
+            port=settings.smtp_port,
+            use_ssl=settings.smtp_use_ssl,
+            user=settings.smtp_user,
+            password_set=bool(settings.smtp_password),
+            from_addr=settings.smtp_from,
+            to=settings.smtp_to,
+        ),
+        scheduler=SchedulerSettingsOut(
+            enabled=settings.scheduler_enabled,
+            day_of_week=settings.scheduler_cron_day_of_week,
+            hour=settings.scheduler_cron_hour,
+            minute=settings.scheduler_cron_minute,
+        ),
+        embedding_defaults=EmbeddingDefaultsOut(
+            provider=settings.embedding_provider,
+            model=settings.embedding_model,
+            dimension=settings.embedding_dimension,
+            base_url=settings.embedding_base_url,
+            api_key_set=bool(settings.embedding_api_key),
+        ),
+    )
 
 
-def _scheduler_runtime() -> dict[str, Any]:
-    """调度器的运行时信息（下次触发时间）。导入放函数内，避免与 scheduler 互相依赖。"""
-    from client.infrastructure import scheduler
+def _flatten(payload: SettingsIn) -> dict[str, Any]:
+    """把嵌套入参拍平成配置键；未提交的字段不出现。"""
+    flat: dict[str, Any] = {}
+    data = payload.model_dump(exclude_unset=True)
+    for group, mapping in _GROUP_MAPS.items():
+        values = data.get(group) or {}
+        for field, key in mapping.items():
+            if field in values:
+                flat[key] = values[field]
+    return flat
 
-    state = scheduler.state()
-    return {"next_run": state["next_run"], "job_registered": state["job_registered"]}
+
+def _only_changed(flat: dict[str, Any]) -> dict[str, Any]:
+    """只保留与当前值不同的字段：没变就不写盘。"""
+    changed: dict[str, Any] = {}
+    for key, value in flat.items():
+        if value is None:
+            continue
+        # 密钥留空表示「不修改」；打码值同样交给 config_store 忽略
+        if key in _SECRET_KEYS and value == "":
+            continue
+        if getattr(settings, key, None) == value:
+            continue
+        changed[key] = value
+    return changed
 
 
-@router.get("")
-def read_settings() -> dict:
+@router.get("", response_model=SettingsOut)
+def read_settings() -> SettingsOut:
     return _snapshot()
 
 
 @router.put("")
-def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)) -> dict:
-    changes = payload.model_dump(exclude_unset=True)
+def update_settings(payload: SettingsIn) -> dict:
+    """部分更新：写回 .env（仅在字段变化时）并即时刷新内存配置。"""
+    changes = _only_changed(_flatten(payload))
     try:
-        changed = save_settings(changes)
+        saved = save_settings(changes)
     except ConfigWriteError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # 定时配置一变，调度器要跟着重装：否则界面上"已开启"，后台其实没任务
-    schedule_changed = any(key.startswith("scheduler_") for key in changed)
-    if schedule_changed:
+    # 定时配置一变，调度器要跟着重装，否则界面显示「已开启」但后台没有任务
+    if any(key.startswith("scheduler_") for key in saved):
         from client.infrastructure import scheduler
 
         scheduler.reload()
 
-    # 向量相关配置一改，索引就可能失效——顺手把判断结果带回去，前端不用再猜
-    touched_embedding = any(key.startswith("embedding_") for key in changed)
-    return {
-        "saved": changed,
-        "settings": _snapshot(),
-        "index": index_service.index_status(db) if touched_embedding else None,
-    }
+    return {"saved": saved, "settings": _snapshot()}
 
 
-@router.get("/index")
-def read_index_status(db: Session = Depends(get_db)) -> dict:
-    return index_service.index_status(db)
-
-
-@router.post("/index/rebuild")
-def rebuild_index(background: BackgroundTasks) -> dict:
-    try:
-        job = index_service.start_rebuild()
-    except RebuildError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    background.add_task(index_service.run_rebuild)
-    return {"ok": True, "job": job}
-
-
-@router.post("/test")
-async def test_connection(payload: ConnectionTestRequest) -> dict:
-    try:
-        values = merged_values(payload.overrides)
-    except ConfigWriteError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if payload.target == "llm":
-        return await _test_llm(values)
-    if payload.target == "embedding":
-        return _test_embedding(values)
-    return _test_smtp(values)
-
-
-@router.post("/test-mail")
-def test_mail(payload: TestMailRequest) -> dict:
-    """真发一封测试邮件（FR-08 的第一条验收）。
-
-    与 `/test` 的 smtp 目标区别：那个只验证「能不能登录」，
-    这个验证「登录 + 组信 + 投递」全链路——真正的坑通常在后两步。
-    """
-    try:
-        values = merged_values(payload.overrides)
-    except ConfigWriteError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    from shared.infrastructure.mail.smtp_notifier import build_notifier
-
-    result = build_notifier(values).send_test()
-    return {"ok": result.ok, "message": result.detail}
-
-
-async def _test_llm(values: dict[str, Any]) -> dict:
-    provider = values["llm_provider"]
-    if provider not in LLM_PRESETS:
-        return {"ok": False, "message": f"未注册的 LLM 供应商：{provider}"}
-    if not values["llm_api_key"]:
-        return {"ok": False, "message": "尚未填写 API Key"}
+@router.post("/test-llm")
+async def test_llm() -> dict:
+    """用当前配置发一次极短请求，验证 Base URL / 模型 / Key 可用。"""
+    if not settings.llm_configured:
+        return {"ok": False, "message": "尚未配置 LLM（base_url / model / api_key）"}
 
     llm = OpenAICompatibleLLM(
-        base_url=values["llm_base_url"],
-        api_key=values["llm_api_key"],
-        model=values["llm_model"],
+        base_url=settings.llm_base_url,
+        api_key=settings.llm_api_key,
+        model=settings.llm_model,
         temperature=0,
         timeout=20,
-        provider=provider,
+        provider=settings.llm_provider,
     )
     try:
-        reply = await llm.chat(
-            [{"role": "user", "content": "回复两个字：可用"}],
-        )
+        reply = await llm.chat([{"role": "user", "content": "回复两个字：可用"}])
     except Exception as exc:  # noqa: BLE001 - 需要把供应商的真实报错透出给用户
         return {"ok": False, "message": _explain_llm_error(exc)}
     return {
         "ok": True,
-        "message": f"连接成功，模型 {values['llm_model']} 已响应",
+        "message": f"连接成功，模型 {settings.llm_model} 已响应",
         "detail": reply.strip()[:80],
     }
 
@@ -229,47 +194,26 @@ def _explain_llm_error(exc: Exception) -> str:
     return text[:200] or "未知错误"
 
 
-def _test_embedding(values: dict[str, Any]) -> dict:
-    provider = values["embedding_provider"]
-    if provider not in EMBEDDING_PROVIDERS:
-        return {"ok": False, "message": f"未注册的 Embedding 供应商：{provider}"}
+@router.post("/test-smtp")
+def test_smtp() -> dict:
+    """只做登录校验，不发信（避免测试配置时打扰收件人）。"""
+    if not settings.smtp_configured:
+        return {"ok": False, "message": "请先填写 SMTP 服务器、账号、授权码与收件人"}
 
-    emb = build_embedding_for(
-        provider=provider,
-        model=values["embedding_model"],
-        dimension=values["embedding_dimension"],
-        base_url=values["embedding_base_url"],
-        api_key=values["embedding_api_key"],
-    )
+    host, port = settings.smtp_host, int(settings.smtp_port)
     try:
-        vector = emb.embed_one("A4S 向量化连通性测试")
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "message": f"{type(exc).__name__}: {str(exc)[:200]}"}
-
-    hint = "（本地模型首次使用会先下载权重，耗时较久属正常）" if provider == "local" else ""
-    return {
-        "ok": True,
-        "message": f"向量化可用，维度 {len(vector)}{hint}",
-        "detail": f"dim={len(vector)}",
-    }
-
-
-def _test_smtp(values: dict[str, Any]) -> dict:
-    host, port = values["smtp_host"], int(values["smtp_port"])
-    user, password = values["smtp_user"], values["smtp_password"]
-    if not (host and user and password):
-        return {"ok": False, "message": "请先填写 SMTP 服务器、账号与授权码"}
-
-    try:
-        if values["smtp_use_ssl"]:
+        if settings.smtp_use_ssl:
             server: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=12)
         else:
             server = smtplib.SMTP(host, port, timeout=12)
             server.starttls()
-        server.login(user, password)
+        server.login(settings.smtp_user, settings.smtp_password)
         server.quit()
     except smtplib.SMTPAuthenticationError:
-        return {"ok": False, "message": "账号或授权码错误（注意多数邮箱需使用「SMTP 授权码」而非登录密码）"}
+        return {
+            "ok": False,
+            "message": "账号或授权码错误（注意多数邮箱需使用「SMTP 授权码」而非登录密码）",
+        }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"{type(exc).__name__}: {str(exc)[:180]}"}
 

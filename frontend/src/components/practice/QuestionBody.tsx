@@ -1,40 +1,41 @@
 import type { PracticeQuestion } from '../../api/client'
-import { LETTERS } from './shared'
+import {
+  LETTERS,
+  firstLetter,
+  judgeValue,
+  optionLetters,
+  type SelfGrade,
+} from './shared'
 
-export type QuestionMode = 'review' | 'answer' | 'result'
+export type QuestionMode = 'preview' | 'answer' | 'result'
 
-/** 选项文字：`B. 说法二`，用于成绩页回显「你选了什么」。 */
-export function formatAnswer(question: PracticeQuestion, value: string): string {
-  if (!value) return '未作答'
-  if (question.type === 'single_choice' || question.type === 'multi_choice') {
-    return value
-      .split('')
-      .map((letter) => {
-        const text = question.options[LETTERS.indexOf(letter)]
-        return text ? `${letter}. ${text}` : letter
-      })
-      .join('；')
-  }
-  return value
-}
+type QuestionLike = PracticeQuestion & { answer?: string }
 
 interface Props {
-  question: PracticeQuestion
+  question: QuestionLike
   mode: QuestionMode
-  /** answer 模式下的当前作答；result 模式传用户答案用于高亮 */
+  /** answer 模式下的当前作答；result 模式传用户答案 */
   value?: string
-  selfGrade?: 'mastered' | 'unsure' | null
+  selfGrade?: SelfGrade | null
   onChange?: (value: string) => void
-  onSelfGrade?: (grade: 'mastered' | 'unsure') => void
-  /** review 模式下是否点亮正确项：草稿核对时「不点开答案先自己读一遍」更有用 */
+  onSelfGrade?: (grade: SelfGrade) => void
+  /** 非作答模式下是否点亮正确项与正确答案；草稿预览时可以先不剧透 */
   reveal?: boolean
+  /** 外层已经渲染过题干时关掉，避免成绩页重复一遍 */
+  showStem?: boolean
 }
 
+const SELF_GRADES: Array<{ key: SelfGrade; label: string }> = [
+  { key: 'correct', label: '正确' },
+  { key: 'partial', label: '部分正确' },
+  { key: 'wrong', label: '错误' },
+]
+
 /**
- * 题目正文：草稿核对、作答、成绩回顾三种模式共用一套渲染。
+ * 题目正文：预览、作答、成绩回顾三种模式共用一套渲染。
  *
- * 分开写三份的代价是「选项对不对」的判定会在三处各写一遍，早晚不一致；
- * 集中在这里，正确项的判定只有一处，改判分口径时不会漏掉某个视图。
+ * 正确项的判定集中在这里一处：single/multiple 看选项字母，judge 归一成
+ * 对/错，简答交给自评——改判分口径时不会漏掉某个视图。
  */
 export default function QuestionBody({
   question,
@@ -43,150 +44,150 @@ export default function QuestionBody({
   selfGrade = null,
   onChange,
   onSelfGrade,
-  reveal = true,
+  reveal,
+  showStem = true,
 }: Props) {
   const interactive = mode === 'answer'
-  const picked = question.type === 'multi_choice' ? value.toUpperCase() : value
-  const canReveal = mode !== 'answer' && reveal
+  const canReveal = reveal ?? !interactive
+  const stem = showStem ? <p className="pq-stem">{question.stem}</p> : null
 
-  if (question.type === 'single_choice' || question.type === 'multi_choice') {
+  if (question.type === 'single' || question.type === 'multiple') {
+    const pickedLetters = optionLetters(value)
+    const correctLetters = optionLetters(question.answer ?? '')
+
     return (
-      <div className="pq-options">
-        {question.options.map((option, index) => {
-          const letter = LETTERS[index] ?? ''
-          const isCorrect =
-            question.type === 'multi_choice'
-              ? question.answer.includes(letter)
-              : question.answer === letter
-          const isPicked =
-            mode === 'answer'
-              ? picked.includes(letter)
-              : Boolean(value) && value.includes(letter)
-          const tone =
-            mode === 'answer'
+      <>
+        {stem}
+        <div className="pq-options">
+          {question.options.map((option, index) => {
+            const letter = LETTERS[index] ?? ''
+            const isPicked = pickedLetters.includes(letter)
+            const isCorrect =
+              question.type === 'single'
+                ? Boolean(canReveal) && firstLetter(question.answer ?? '') === letter
+                : Boolean(canReveal) && correctLetters.includes(letter)
+            const tone = interactive
               ? isPicked
                 ? 'picked'
                 : undefined
-              : canReveal && isCorrect
+              : isCorrect
                 ? 'correct'
                 : isPicked
                   ? 'wrong'
                   : undefined
 
-          return (
-            <button
-              type="button"
-              key={letter}
-              className="pq-option"
-              data-tone={tone}
-              data-static={!interactive}
-              // 多选少选时，选中的那一项本身也是正确项，光靠颜色看不出「我选了它」
-              data-picked={isPicked && isCorrect ? 'true' : undefined}
-              onClick={
-                interactive
-                  ? () => {
-                      if (question.type === 'multi_choice') {
-                        const next = isPicked
-                          ? picked.replace(letter, '')
-                          : `${picked}${letter}`
-                        onChange?.(
-                          next
-                            .split('')
-                            .filter((item) => item && LETTERS.includes(item))
-                            .sort()
-                            .join('')
-                        )
-                      } else {
-                        onChange?.(letter)
-                      }
+            return (
+              <label
+                key={letter || index}
+                className="pq-option"
+                data-tone={tone}
+                data-static={!interactive}
+                data-picked={isPicked && isCorrect ? 'true' : undefined}
+              >
+                <input
+                  type={question.type === 'single' ? 'radio' : 'checkbox'}
+                  name={`question-${question.id}`}
+                  value={letter}
+                  checked={isPicked}
+                  disabled={!interactive}
+                  onChange={() => {
+                    if (!interactive) return
+                    if (question.type === 'single') {
+                      onChange?.(letter)
+                      return
                     }
-                  : undefined
-              }
-            >
-              <span className="pq-option-key">{letter}</span>
-              <span>{option}</span>
-              {question.type === 'multi_choice' && interactive && (
-                <span className="pq-option-box" data-on={isPicked} />
-              )}
-            </button>
-          )
-        })}
-      </div>
+                    const next = new Set(pickedLetters)
+                    if (next.has(letter)) next.delete(letter)
+                    else next.add(letter)
+                    onChange?.(Array.from(next).sort().join(''))
+                  }}
+                />
+                <span className="pq-option-key">{letter}</span>
+                <span className="pq-option-text">{option}</span>
+              </label>
+            )
+          })}
+        </div>
+      </>
     )
   }
 
-  if (question.type === 'true_false') {
+  if (question.type === 'judge') {
+    const picked = judgeValue(value)
+    const correct = judgeValue(question.answer ?? '')
+
     return (
-      <div className="pq-options pq-options-judge">
-        {['正确', '错误'].map((label) => {
-          const isCorrect = question.answer === label
-          const isPicked = value === label
-          const tone =
-            mode === 'answer'
+      <>
+        {stem}
+        <div className="pq-options pq-options-judge">
+          {(['对', '错'] as const).map((label) => {
+            const isPicked = picked === label
+            const isCorrect = Boolean(canReveal) && correct === label
+            const tone = interactive
               ? isPicked
                 ? 'picked'
                 : undefined
-              : canReveal && isCorrect
+              : isCorrect
                 ? 'correct'
                 : isPicked
                   ? 'wrong'
                   : undefined
-          return (
-            <button
-              type="button"
-              key={label}
-              className="pq-option"
-              data-tone={tone}
-              data-static={!interactive}
-              onClick={interactive ? () => onChange?.(label) : undefined}
-            >
-              <span className="pq-option-key">{label === '正确' ? '✓' : '✕'}</span>
-              <span>{label}</span>
-            </button>
-          )
-        })}
-      </div>
+
+            return (
+              <button
+                type="button"
+                key={label}
+                className="pq-option"
+                data-tone={tone}
+                data-static={!interactive}
+                data-picked={isPicked && isCorrect ? 'true' : undefined}
+                onClick={interactive ? () => onChange?.(label) : undefined}
+              >
+                <span className="pq-option-key">{label === '对' ? '✓' : '✕'}</span>
+                <span className="pq-option-text">{label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </>
     )
   }
 
-  // 简答题：不提前看到参考答案就没法自评，所以只在作答时展开对照。
-  // 回顾态由外层「你的答案 / 正确答案」负责，这里再渲染一遍就是重复。
-  if (mode !== 'answer') return null
+  // 简答：作答时写字并自评；预览/成绩页的答案对比由外层负责，
+  // 这里不再重复渲染一遍参考答案。
+  if (!interactive) {
+    return stem ? <>{stem}</> : null
+  }
 
   return (
-    <div className="ans-short">
-      <textarea
-        className="ans-text"
-        value={value}
-        rows={3}
-        placeholder="先写下自己的理解，再对照参考答案自评…"
-        onChange={(event) => onChange?.(event.target.value)}
-      />
-
-      <div className="ans-reference">
-        <div className="ans-reference-k">参考答案</div>
-        <p className="ans-reference-v">{question.answer}</p>
-      </div>
-
-      <div className="ans-self">
-        <span className="ans-self-label">对照之后，这题算掌握了吗？</span>
-        <div className="ans-self-btns">
-          <button
-            type="button"
-            data-on={selfGrade === 'mastered'}
-            onClick={() => onSelfGrade?.('mastered')}
-          >
-            掌握
-          </button>
-          <button
-            type="button"
-            data-on={selfGrade === 'unsure'}
-            onClick={() => onSelfGrade?.('unsure')}
-          >
-            未掌握
-          </button>
+    <>
+      {stem}
+      <div className="ans-short">
+        <textarea
+          className="ans-text"
+          rows={4}
+          value={value}
+          placeholder="写下自己的理解，再对照参考答案自评…"
+          onChange={(event) => onChange?.(event.target.value)}
+        />
+        <div className="pr-self">
+          <span className="ans-self-label">提交前自评</span>
+          <div className="pr-self-btns">
+            {SELF_GRADES.map((item) => (
+              <button
+                type="button"
+                key={item.key}
+                data-grade={item.key}
+                data-on={selfGrade === item.key}
+                onClick={() => onSelfGrade?.(item.key)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
+        <p className="pr-self-hint">不选自评的话，提交后会记为「待自评」，不计对错。</p>
       </div>
-    </div>
+    </>
   )
 }

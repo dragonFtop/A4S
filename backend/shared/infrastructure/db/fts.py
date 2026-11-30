@@ -1,21 +1,25 @@
-"""笔记全文检索（SQLite FTS5）。
+"""全文检索（SQLite FTS5）。
+
+两张独立的虚表：
+
+- `notes_fts`：笔记模块用（P4 迁移时再改成 kb 口径）；
+- `chunks_fts`：问答的第二路召回，按 KB 隔离。
 
 为什么不用 ORM
 --------------
-FTS5 是虚表，SQLAlchemy 没有对应的方言支持，只能用 `CREATE VIRTUAL TABLE`。
-这一层把裸 SQL 收在基础设施内，业务侧只看到 `index / remove / search`。
+FTS5 是虚表，SQLAlchemy 没有对应方言，只能用 `CREATE VIRTUAL TABLE`。
+这一层把裸 SQL 收在基础设施内，业务侧只看到 upsert / remove / search。
 
 中文为什么要「按字切分」
 ------------------------
 FTS5 的 `unicode61` 分词器会把连续汉字当成**一个** token（"向量索引" → 一个词），
-于是搜「索引」永远命中不了。做法是入库前把汉字逐字用空格隔开
-（"向量索引" → "向 量 索 引"），查询时同样处理，再用短语查询要求字符连续，
-这样单字与多字都能命中，且不会把无关的字符组合也算命中。
+搜「索引」永远命中不了。做法是入库前把汉字逐字用空格隔开
+（"向量索引" → "向 量 索 引"），查询时同样处理，再用短语/二元组查询召回。
 
-索引与业务行的写入必须同一个事务
---------------------------------
-FTS 行由笔记仓储在 add/update/delete 时同步维护（同一 Session），
-避免"笔记删了但索引还在"这类只在搜索时暴露的脏数据。
+KB 隔离
+-------
+`chunks_fts` 的 `kb_id` 是 UNINDEXED 列，查询时用普通 WHERE 过滤（不是 MATCH 语法），
+所以只在指定 KB 内召回；`rebuild_kb` 也只重建该 KB 的行。
 """
 
 from __future__ import annotations
@@ -61,20 +65,43 @@ def ensure_schema(engine: Engine) -> bool:
                     )"""
                 )
             )
-            # 片段只有正文，没有标题，所以不设字段权重
-            conn.execute(
-                text(
-                    f"""CREATE VIRTUAL TABLE IF NOT EXISTS {CHUNKS_TABLE} USING fts5(
-                        chunk_id UNINDEXED,
-                        body,
-                        tokenize = 'unicode61'
-                    )"""
-                )
-            )
+            _ensure_chunks_table(conn)
         return True
     except Exception as exc:  # noqa: BLE001 - 缺 FTS5 不应让应用起不来
         logger.warning("FTS5 不可用，笔记搜索降级为 LIKE：%s", exc)
         return False
+
+
+def _ensure_chunks_table(conn) -> None:
+    """建/升级 chunks_fts。
+
+    旧结构只有 `(chunk_id UNINDEXED, body)`，没有 kb_id。发现旧表直接 DROP 重建：
+    v1 是空库新基线，旧行本就不该存在；即便有，也能通过索引重建补回。
+    """
+    row = conn.execute(
+        text("SELECT sql FROM sqlite_master WHERE type='table' AND name = :n"),
+        {"n": CHUNKS_TABLE},
+    ).fetchone()
+    schema = str(row[0]) if row and row[0] else ""
+    if schema and "kb_id" not in schema.lower():
+        logger.warning("检测到旧版 %s（无 kb_id），按新结构重建", CHUNKS_TABLE)
+        conn.execute(text(f"DROP TABLE {CHUNKS_TABLE}"))
+        schema = ""
+
+    if not schema:
+        conn.execute(
+            text(
+                f"""CREATE VIRTUAL TABLE {CHUNKS_TABLE} USING fts5(
+                    chunk_id UNINDEXED,
+                    kb_id UNINDEXED,
+                    content,
+                    tokenize = 'unicode61'
+                )"""
+            )
+        )
+
+
+# ---------------------------------------------------------------- 笔记索引
 
 
 def upsert(conn, note_id: str, title: str, body: str) -> None:
@@ -156,17 +183,20 @@ def _chunk_query(keyword: str) -> str:
     return " OR ".join(unique)
 
 
-def upsert_chunks(conn, items: list[tuple[str, str]]) -> None:
-    """同事务批量写片段索引。items = [(chunk_id, text)]。"""
+def upsert_chunks(conn, items: list[tuple[str, str, str]]) -> None:
+    """同事务批量写片段索引。items = [(chunk_id, kb_id, content)]。"""
     if not items:
         return
-    for chunk_id, body in items:
+    for chunk_id, kb_id, content in items:
         conn.execute(
             text(f"DELETE FROM {CHUNKS_TABLE} WHERE chunk_id = :c"), {"c": chunk_id}
         )
         conn.execute(
-            text(f"INSERT INTO {CHUNKS_TABLE}(chunk_id, body) VALUES (:c, :b)"),
-            {"c": chunk_id, "b": char_split(body)},
+            text(
+                f"INSERT INTO {CHUNKS_TABLE}(chunk_id, kb_id, content) "
+                "VALUES (:c, :k, :b)"
+            ),
+            {"c": chunk_id, "k": kb_id, "b": char_split(content)},
         )
 
 
@@ -179,22 +209,12 @@ def remove_chunks(conn, chunk_ids: list[str]) -> None:
         )
 
 
-def remove_chunks_by_document(conn, document_ids: list[str]) -> None:
-    """删资料时清索引：chunks_fts 不认得 document_id，只能先拿到片段 id 再删。"""
-    if not document_ids:
-        return
-    rows = conn.execute(
-        text(
-            "SELECT id FROM chunks WHERE document_id IN "
-            f"({', '.join('?' * len(document_ids))})"
-        ),
-        list(document_ids),
-    ).fetchall()
-    remove_chunks(conn, [row[0] for row in rows])
-
-
-def search_chunks(conn, keyword: str, limit: int = 50) -> list[tuple[str, float]]:
-    """返回 [(chunk_id, bm25)]，bm25 越小越相关（FTS5 返回负值）。"""
+def search_chunks(
+    conn, kb_id: str, keyword: str, limit: int = 50
+) -> list[tuple[str, float]]:
+    """在指定 KB 内召回片段，返回 [(chunk_id, bm25)]（bm25 越小越相关）。"""
+    if not kb_id:
+        raise ValueError("片段检索必须带 kb_id：全文索引按知识库隔离")
     query = _chunk_query(keyword)
     if not query:
         return []
@@ -202,18 +222,26 @@ def search_chunks(conn, keyword: str, limit: int = 50) -> list[tuple[str, float]
         text(
             f"""SELECT chunk_id, bm25({CHUNKS_TABLE}) AS s
                 FROM {CHUNKS_TABLE}
-                WHERE {CHUNKS_TABLE} MATCH :q
+                WHERE {CHUNKS_TABLE} MATCH :q AND kb_id = :k
                 ORDER BY s
-                LIMIT :k"""
+                LIMIT :n"""
         ),
-        {"q": query, "k": limit},
+        {"q": query, "k": kb_id, "n": limit},
     ).fetchall()
     return [(row[0], float(row[1])) for row in rows]
 
 
-def rebuild_chunk_index(conn) -> int:
-    """全量重建片段索引（索引重建/维度变更后调用）。返回写入条数。"""
-    conn.execute(text(f"DELETE FROM {CHUNKS_TABLE}"))
-    rows = conn.execute(text("SELECT id, text FROM chunks")).fetchall()
-    upsert_chunks(conn, [(row[0], row[1] or "") for row in rows])
+def rebuild_kb(conn, kb_id: str) -> int:
+    """只重建指定 KB 的片段索引。返回写入条数。"""
+    if not kb_id:
+        raise ValueError("rebuild_kb 必须带 kb_id")
+    conn.execute(text(f"DELETE FROM {CHUNKS_TABLE} WHERE kb_id = :k"), {"k": kb_id})
+    rows = conn.execute(
+        text(
+            "SELECT id, content FROM chunk WHERE kb_id = :k "
+            "ORDER BY document_id, chunk_index"
+        ),
+        {"k": kb_id},
+    ).fetchall()
+    upsert_chunks(conn, [(row[0], kb_id, row[1] or "") for row in rows])
     return len(rows)

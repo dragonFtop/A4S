@@ -37,13 +37,13 @@
   padding: 6px 10px 14px;
 }
 
-/* 品牌图标：取自项目 logo 的图形部分，白底 + 圆角 */
+/* 品牌图标：新 logo 为方形插画，白底托住，深色主题下也清晰 */
 .brand-mark {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   flex: none;
-  border-radius: 10px;
-  object-fit: cover;
+  border-radius: 9px;
+  object-fit: contain;
   background: #fff;
   box-shadow: 0 0 0 1px var(--line);
 }
@@ -101,7 +101,7 @@
   gap: 11px;
   height: 40px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   color: var(--ink-2);
   font-size: 14px;
   transition: color 160ms var(--ease-soft), background 160ms var(--ease-soft);
@@ -111,12 +111,18 @@
   width: 17px;
   height: 17px;
   opacity: 0.8;
-  transition: color 160ms var(--ease-soft), opacity 160ms var(--ease-soft);
+  transition: color 160ms var(--ease-soft), opacity 160ms var(--ease-soft),
+    transform 160ms var(--ease);
 }
 
 .nav-item:hover {
   color: var(--ink);
   background: var(--surface);
+}
+
+.nav-item:hover svg {
+  opacity: 1;
+  transform: translateY(-0.5px);
 }
 
 .nav-item.active {
@@ -137,6 +143,18 @@
   height: 16px;
   border-radius: 0 3px 3px 0;
   background: var(--amber);
+  animation: nav-mark 260ms var(--ease) both;
+}
+
+@keyframes nav-mark {
+  from {
+    transform: translateY(-50%) scaleY(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(-50%) scaleY(1);
+    opacity: 1;
+  }
 }
 
 .nav-item.active svg {
@@ -238,7 +256,9 @@
   flex: none;
   padding: 0 40px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  /* 轻微半透明，滚动时内容从下面透出一点，但不做重模糊 */
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: saturate(1.08) blur(8px);
 }
 
 .crumb {

@@ -4,7 +4,7 @@ setlocal
 set "ROOT=%~dp0"
 
 echo ============================================
-echo   A4S - Agent For Students  (v0.1)
+echo   A4S - Agent For Students  (v0.2)
 echo ============================================
 echo.
 

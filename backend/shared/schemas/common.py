@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator
 
 
 def _ensure_utc(value: object) -> object:
@@ -29,29 +29,8 @@ class HealthResponse(BaseModel):
     env: str
     db: bool
     llm_configured: bool
-    embedding_provider: str
-
-
-class TopicBrief(BaseModel):
-    """嵌入在其他对象里的轻量主题信息（列表行、来源角标用）。"""
-
-    id: str
-    name: str
-    color: str
-
-
-class DocumentOut(BaseModel):
-    id: str
-    name: str
-    ext: str
-    size: int
-    status: str
-    chunk_count: int
-    error: str | None = None
-    created_at: UtcDateTime
-    ready_at: UtcDateTime | None = None
-    topic: TopicBrief
-    tags: list[TopicBrief] = Field(default_factory=list)
+    mineru_available: bool
+    libreoffice_available: bool
 
 
 class ErrorResponse(BaseModel):

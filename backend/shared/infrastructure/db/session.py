@@ -1,21 +1,27 @@
-"""数据库会话管理。
+"""数据库会话管理（v1 单库）。
 
-- engine 由 DATABASE_URL 决定，切换 PostgreSQL 只需改配置；
+- engine 由 DATABASE_URL 决定（默认 backend/data/app.db），切换 PostgreSQL 只需改配置；
 - get_db 供 FastAPI 依赖注入；
-- init_db 启动时执行 Alembic 迁移到 head（不用 create_all，避免迁移链与真实结构脱节）。
+- init_db 启动时执行 Alembic 迁移到 head（失败回退 create_all），并保证至少有一座知识库。
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+from uuid import uuid4
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from shared.config import BACKEND_DIR, DATA_DIR, settings
 from shared.infrastructure.db.base import Base
+
+if TYPE_CHECKING:
+    from shared.infrastructure.db.models import KnowledgeBaseORM
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +32,19 @@ if url.startswith("sqlite"):
     Path(DATA_DIR).mkdir(parents=True, exist_ok=True)
 
 engine = create_engine(url, connect_args=_connect_args, future=True)
+
+if url.startswith("sqlite"):
+    # SQLite 默认不启用外键约束（PRAGMA foreign_keys=0），
+    # 而 v1 的级联删除（kb→document→chunk、错题关联）完全依赖它。
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, _record) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
+
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
 
 
@@ -35,6 +54,39 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+def ensure_default_kb(db: Session) -> "KnowledgeBaseORM | None":
+    """库里一条知识库都没有时，建「我的知识库」。
+
+    返回新建的 ORM 对象；已存在则返回 None。是否提交由调用方决定。
+    默认嵌入参数只用于新建 KB——之后每座 KB 的 dim/threshold 由重建流程写回。
+    """
+    from shared.infrastructure.db.models import KnowledgeBaseORM
+
+    exists = db.scalar(select(KnowledgeBaseORM.id).limit(1))
+    if exists is not None:
+        return None
+
+    kb = KnowledgeBaseORM(
+        id=str(uuid4()),
+        name="我的知识库",
+        description="",
+        embedding_provider=settings.embedding_provider,
+        embedding_model=settings.embedding_model,
+        dim=settings.embedding_dimension,
+        metric="cosine",
+        normalized=1,
+        threshold=0.42,
+        threshold_meta={"method": "default", "samples": 0, "calibrated": False},
+        status="ready",
+        index_build_id="",
+        index_table="",
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(kb)
+    db.flush()
+    return kb
 
 
 def init_db() -> None:
@@ -51,7 +103,14 @@ def init_db() -> None:
         command.upgrade(cfg, "head")
     except Exception as exc:  # 迁移失败不应让应用完全起不来
         logger.warning("Alembic 迁移失败，回退到 create_all：%s", exc)
-        Base.metadata.create_all(bind=engine)
+
+    # 迁移到 head 后再补一次 create_all：幂等，用于给已到 head 的旧库补齐
+    # 后续新增但未生成独立 revision 的表（如 retrieval_log）。
+    Base.metadata.create_all(bind=engine)
+
+    with SessionLocal() as db:
+        ensure_default_kb(db)
+        db.commit()
 
 
 # ---- 向量库（sqlite-vec）----
@@ -63,29 +122,24 @@ from shared.infrastructure.vectorstore.sqlite_vec_store import (  # noqa: E402
 
 VEC_ENABLED = attach_sqlite_vec(engine)
 
-# ---- 笔记全文检索（FTS5）----
-# 虚表只能用 DDL 建，迁移脚本无法还原三张以上关联，所以启动时确保存在。
+# ---- 全文检索（FTS5）----
+# 虚表只能用 DDL 建，迁移脚本无法还原，所以启动时确保存在。
 from shared.infrastructure.db import fts  # noqa: E402
 
 FTS_ENABLED = fts.ensure_schema(engine)
 
 _vector_store: SqliteVecStore | None = None
-_vector_store_dim: int | None = None
 
 
 def get_vector_store() -> SqliteVecStore:
-    """进程内单例；维度来自配置。
+    """绑定 engine 的进程内单例。
 
-    配置里改了 `embedding_dimension` 之后必须重建实例，否则它会一直拿着旧维度
-    去和真实索引比、并据此写出错误结论（"维度一致"／"维度不一致"都可能误判）。
+    维度不再由全局配置决定：每个 KB 的 `dim` 决定访问哪张 `vec_{dim}` 表，
+    因此 store 本身无状态，方法都显式接收 dim。
     """
-    global _vector_store, _vector_store_dim
-    dimension = settings.embedding_dimension
-    if _vector_store is None or _vector_store_dim != dimension:
-        _vector_store = SqliteVecStore(engine, dimension)
-        _vector_store_dim = dimension
-        if VEC_ENABLED:
-            _vector_store.ensure_schema()
+    global _vector_store
+    if _vector_store is None:
+        _vector_store = SqliteVecStore(engine)
     return _vector_store
 
 

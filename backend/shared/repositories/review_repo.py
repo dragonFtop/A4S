@@ -1,38 +1,41 @@
-"""回顾报告的数据来源（FR-07）。
+"""回顾报告的数据来源与持久化（PRD_v2 §2.9 / §4.7）。
 
-两个职责合在一个模块里，因为它们共享同一套「时间窗」口径：
+本模块承担两件事：
 
-1. `collect_window`：把一段时间内的新增资料、练习作答、错题聚合成结构化指标；
-2. `SqlAlchemyReviewRepository`：报告本体的持久化。
+1. `collect_metrics`：把时间窗内的学习行为聚合成回顾报告的指标；
+2. 报告本体的 CRUD：`create_report / get_report / list_reports / delete_report /
+   update_push_status`。
 
-为什么单独开文件而不塞进 `sqlalchemy_repo.py`：那份文件已经 800 行，
-而这里查的是「跨表的时间窗投影」，读多写少，性质更接近 `stats_repo.py`。
+隔离单位是知识库（kb_id）。`kb_id=None` 表示跨库汇总；指定时所有查询都先按
+kb_id 过滤，避免把别的库的数字混进本库回顾。
 
-口径约定（与练习模块保持一致，避免两处算出不同的正确率）
-----------------------------------------------------------
-- 正确率分母是**真实作答数**（answers 条数），不是题量——跳过的题不该拉低正确率；
-- 只有 `submitted` 的练习计入窗口，草稿与进行中不算；
-- 未分类资料/题目统一落到 `UNCATEGORIZED_ID`，报告里显示「未分类」而不是丢掉。
+口径：
+- 「完成练习」只算 `status=submitted` 且 `finished_at` 落在窗口内的会话；
+- 「实际作答」是 `practice_answer` 行数，正确率 = 正确 /（正确 + 错误），
+  没有任何作答时为 0，而不是 100 或 null；
+- 「新增错题」按 `first_wrong_at` 落在窗口内；
+- 「待复习错题」看的是**当前**到期且未手动掌握的错题，不受窗口限制；
+- 「薄弱知识点」= 窗口内新增或当前未手动掌握的错题，按错误次数取前 5 条；
+- 「本期资料主题」= 窗口内新增资料的 `source_name` 去重后前 8 个。
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from shared.domain.models.entities import (
-    UNCATEGORIZED_ID,
-    UNCATEGORIZED_NAME,
-    PracticeStatus,
-    ReviewReport,
-)
 from shared.infrastructure.db.models import (
+    ChunkORM,
     DocumentORM,
+    KnowledgeBaseORM,
+    PracticeAnswerORM,
     PracticeSessionORM,
+    QuestionORM,
     ReviewReportORM,
-    TopicORM,
+    WrongAnswerORM,
 )
 
 
@@ -50,261 +53,257 @@ def to_iso(value: datetime | None) -> str | None:
     return value.isoformat()
 
 
-def _accuracy(correct: int, answered: int) -> float:
-    return round(correct / answered * 100, 1) if answered else 0.0
+def _count(db: Session, stmt) -> int:
+    return int(db.execute(stmt).scalar_one())
+
+
+def _accuracy(correct: int, wrong: int) -> float:
+    total = correct + wrong
+    return round(correct / total * 100, 1) if total else 0.0
 
 
 # ---------- 时间窗聚合 ----------
 
 
-def _documents(db: Session, start: datetime, end: datetime, space_id: str) -> dict:
-    """窗口内新增资料，按主题分组。"""
-    rows = db.execute(
-        select(DocumentORM, TopicORM)
-        .outerjoin(TopicORM, TopicORM.id == DocumentORM.topic_id)
-        .where(
-            DocumentORM.space_id == space_id,
-            DocumentORM.created_at >= start,
-            DocumentORM.created_at <= end,
-        )
-        .order_by(DocumentORM.created_at.desc())
-    ).all()
+def collect_metrics(
+    db: Session,
+    *,
+    kb_id: str | None,
+    window_days: int = 7,
+    now: datetime | None = None,
+) -> tuple[datetime, datetime, dict]:
+    """聚合一整段时间窗，返回 (period_start, period_end, metrics)。
 
-    groups: dict[str, dict] = {}
-    for doc, topic in rows:
-        key = doc.topic_id or UNCATEGORIZED_ID
-        bucket = groups.setdefault(
-            key,
-            {
-                "topic_id": key,
-                "name": topic.name if topic else UNCATEGORIZED_NAME,
-                "color": topic.color if topic else "#888780",
-                "count": 0,
-                "chunks": 0,
-                "documents": [],
-            },
-        )
-        bucket["count"] += 1
-        bucket["chunks"] += doc.chunk_count or 0
-        bucket["documents"].append(
-            {
-                "id": doc.id,
-                "name": doc.name,
-                "ext": doc.ext,
-                "chunk_count": doc.chunk_count or 0,
-                "status": doc.status,
-            }
-        )
+    metrics 是**快照**：报告存下来之后就与库解耦，之后删资料不会让历史报告变空。
+    """
+    end = utcnow_naive() if now is None else now
+    start = end - timedelta(days=max(1, int(window_days)))
 
-    by_topic = sorted(groups.values(), key=lambda item: (-item["count"], item["name"]))
-    return {
-        "total": len(rows),
-        "chunks": sum(doc.chunk_count or 0 for doc, _ in rows),
-        "by_topic": by_topic,
-    }
-
-
-def _practice(db: Session, start: datetime, end: datetime, space_id: str) -> dict:
-    """窗口内已提交练习，按主题与题型拆分。"""
-    rows = list(
-        db.execute(
-            select(PracticeSessionORM)
-            .where(
-                PracticeSessionORM.space_id == space_id,
-                PracticeSessionORM.status == PracticeStatus.SUBMITTED.value,
-                PracticeSessionORM.finished_at.is_not(None),
-                PracticeSessionORM.finished_at >= start,
-                PracticeSessionORM.finished_at <= end,
-            )
-            .order_by(PracticeSessionORM.finished_at.desc())
-        ).scalars()
+    # ---- 资料与片段 ----
+    doc_where = [
+        DocumentORM.created_at >= start,
+        DocumentORM.created_at <= end,
+    ]
+    if kb_id:
+        doc_where.append(DocumentORM.kb_id == kb_id)
+    documents_added = _count(
+        db,
+        select(func.count()).select_from(DocumentORM).where(*doc_where),
     )
 
-    topic_bucket: dict[str, dict] = {}
-    type_bucket: dict[str, dict] = {}
-    answered = correct = questions = 0
-    duration = 0.0
+    # chunk 没有 created_at，用所属 document 的入窗时间代表「本期新增」。
+    chunk_where = [
+        DocumentORM.created_at >= start,
+        DocumentORM.created_at <= end,
+    ]
+    if kb_id:
+        chunk_where.append(DocumentORM.kb_id == kb_id)
+    chunks_added = _count(
+        db,
+        select(func.count())
+        .select_from(ChunkORM)
+        .join(DocumentORM, DocumentORM.id == ChunkORM.document_id)
+        .where(*chunk_where),
+    )
 
-    for row in rows:
-        question_map = {item.get("id"): item for item in (row.questions or [])}
-        duration += float((row.meta or {}).get("result", {}).get("duration_seconds") or 0)
-        questions += len(row.questions or [])
+    # ---- 出题 ----
+    question_where = [QuestionORM.created_at >= start, QuestionORM.created_at <= end]
+    if kb_id:
+        question_where.append(QuestionORM.kb_id == kb_id)
+    questions_generated = _count(
+        db,
+        select(func.count()).select_from(QuestionORM).where(*question_where),
+    )
 
-        seen_topics: set[str] = set()
-        for answer in row.answers or []:
-            question = question_map.get(answer.get("question_id"))
-            if question is None:
-                # 题目被手动删除后作答记录会失去对应题，跳过而不是崩掉
-                continue
-            topic_id = question.get("topic_id") or UNCATEGORIZED_ID
-            qtype = question.get("type") or "unknown"
-            is_correct = bool(answer.get("is_correct"))
+    # ---- 练习与作答 ----
+    session_where = [
+        PracticeSessionORM.status == "submitted",
+        PracticeSessionORM.finished_at.is_not(None),
+        PracticeSessionORM.finished_at >= start,
+        PracticeSessionORM.finished_at <= end,
+    ]
+    if kb_id:
+        session_where.append(PracticeSessionORM.kb_id == kb_id)
+    practice_sessions = _count(
+        db,
+        select(func.count()).select_from(PracticeSessionORM).where(*session_where),
+    )
 
-            answered += 1
-            correct += 1 if is_correct else 0
-
-            topic = topic_bucket.setdefault(
-                topic_id,
-                {
-                    "topic_id": topic_id,
-                    "name": UNCATEGORIZED_NAME,
-                    "color": "#888780",
-                    "answered": 0,
-                    "correct": 0,
-                    "sessions": 0,
-                },
+    answer_rows = db.execute(
+        select(PracticeAnswerORM.is_correct).where(
+            PracticeAnswerORM.session_id.in_(
+                select(PracticeSessionORM.id).where(*session_where)
             )
-            topic["answered"] += 1
-            topic["correct"] += 1 if is_correct else 0
-            if topic_id not in seen_topics:
-                topic["sessions"] += 1
-                seen_topics.add(topic_id)
+        )
+    ).scalars().all()
+    correct = sum(1 for value in answer_rows if value)
+    wrong = sum(1 for value in answer_rows if not value)
+    answers = len(answer_rows)
 
-            pattern = type_bucket.setdefault(
-                qtype, {"type": qtype, "answered": 0, "correct": 0}
+    # ---- 错题 ----
+    wrong_new_where = [WrongAnswerORM.first_wrong_at >= start, WrongAnswerORM.first_wrong_at <= end]
+    if kb_id:
+        wrong_new_where.append(WrongAnswerORM.kb_id == kb_id)
+    wrong_new = _count(
+        db,
+        select(func.count()).select_from(WrongAnswerORM).where(*wrong_new_where),
+    )
+
+    due_where = [
+        WrongAnswerORM.manual_mastered == 0,
+        WrongAnswerORM.fsrs_due_at.is_not(None),
+        WrongAnswerORM.fsrs_due_at <= end,
+    ]
+    if kb_id:
+        due_where.append(WrongAnswerORM.kb_id == kb_id)
+    wrong_due = _count(
+        db,
+        select(func.count()).select_from(WrongAnswerORM).where(*due_where),
+    )
+
+    # ---- 薄弱知识点：窗口内新增、或当前仍未掌握的错题，按错误次数倒序 ----
+    weak_where = [
+        or_(
+            and_(
+                WrongAnswerORM.first_wrong_at >= start,
+                WrongAnswerORM.first_wrong_at <= end,
+            ),
+            WrongAnswerORM.manual_mastered == 0,
+        )
+    ]
+    if kb_id:
+        weak_where.append(WrongAnswerORM.kb_id == kb_id)
+    weak_rows = list(
+        db.execute(
+            select(WrongAnswerORM)
+            .where(*weak_where)
+            .order_by(
+                WrongAnswerORM.wrong_count.desc(),
+                WrongAnswerORM.last_wrong_at.desc(),
             )
-            pattern["answered"] += 1
-            pattern["correct"] += 1 if is_correct else 0
+            .limit(5)
+        )
+        .scalars()
+        .all()
+    )
 
-    # 主题名与颜色回填：练习快照里只有 topic_id，主题被删也要能显示
-    topic_ids = [key for key in topic_bucket if key != UNCATEGORIZED_ID]
-    if topic_ids:
-        for topic in db.execute(
-            select(TopicORM).where(
-                TopicORM.id.in_(topic_ids), TopicORM.space_id == space_id
-            )
-        ).scalars():
-            bucket = topic_bucket.get(topic.id)
-            if bucket:
-                bucket["name"] = topic.name
-                bucket["color"] = topic.color
+    kb_names: dict[str, str] = {}
+    weak_kb_ids = {row.kb_id for row in weak_rows if row.kb_id}
+    if weak_kb_ids:
+        kb_names = dict(
+            db.execute(
+                select(KnowledgeBaseORM.id, KnowledgeBaseORM.name).where(
+                    KnowledgeBaseORM.id.in_(weak_kb_ids)
+                )
+            ).all()
+        )
+    weak_points = [
+        {
+            "kb_id": row.kb_id or "",
+            "kb_name": kb_names.get(row.kb_id) or "未知知识库",
+            "stem": (row.snapshot_stem or "")[:60],
+            "wrong_count": int(row.wrong_count or 0),
+        }
+        for row in weak_rows
+    ]
 
-    for bucket in topic_bucket.values():
-        bucket["accuracy"] = _accuracy(bucket["correct"], bucket["answered"])
-    for bucket in type_bucket.values():
-        bucket["accuracy"] = _accuracy(bucket["correct"], bucket["answered"])
+    # ---- 本期资料主题：窗口内新增资料的来源名，去重后最多 8 个 ----
+    topic_names = db.execute(
+        select(DocumentORM.source_name)
+        .where(*doc_where)
+        .order_by(DocumentORM.created_at)
+    ).scalars().all()
+    topics = list(
+        dict.fromkeys(name for name in topic_names if (name or "").strip())
+    )[:8]
 
-    # 主题名可能属于已删除主题：练习快照里没存名字，只能标成「已删除主题」
-    for key, bucket in topic_bucket.items():
-        if key != UNCATEGORIZED_ID and bucket["name"] == UNCATEGORIZED_NAME:
-            bucket["name"] = "已删除主题"
-
-    return {
-        "sessions": len(rows),
-        "questions": questions,
-        "answered": answered,
-        "correct": correct,
-        "accuracy": _accuracy(correct, answered),
-        "duration_seconds": round(duration),
-        "by_topic": sorted(
-            topic_bucket.values(), key=lambda item: (-item["answered"], item["name"])
-        ),
-        "by_type": sorted(type_bucket.values(), key=lambda item: -item["answered"]),
+    metrics = {
+        "documents_added": documents_added,
+        "chunks_added": chunks_added,
+        "questions_generated": questions_generated,
+        "practice_sessions": practice_sessions,
+        "answers": answers,
+        "accuracy": _accuracy(correct, wrong),
+        "wrong_new": wrong_new,
+        "wrong_due": wrong_due,
+        "weak_points": weak_points,
+        "topics": topics,
     }
-
-
-def collect_window(
-    db: Session, *, window_days: int, space_id: str
-) -> tuple[datetime, datetime, dict]:
-    """聚合一整段时间窗，返回 (start, end, metrics)。
-
-    metrics 是**快照**：报告存下来之后就与库解耦，日后删资料也不会让历史报告变空。
-    """
-    end = utcnow_naive()
-    start = end - timedelta(days=window_days)
-
-    documents = _documents(db, start, end, space_id)
-    practice = _practice(db, start, end, space_id)
-
-    return start, end, {
-        "window_days": window_days,
-        "space_id": space_id,
-        "documents": documents,
-        "practice": practice,
-        "period": {"start": to_iso(start), "end": to_iso(end)},
-    }
+    return start, end, metrics
 
 
 # ---------- 报告持久化 ----------
 
 
-def _to_report(row: ReviewReportORM) -> ReviewReport:
-    return ReviewReport(
-        id=row.id,
-        window_days=row.window_days,
-        period_start=row.period_start,
-        period_end=row.period_end,
-        markdown=row.markdown,
-        metrics=row.metrics or {},
-        created_at=row.created_at,
-        space_id=row.space_id,
+def create_report(
+    db: Session,
+    *,
+    kb_id: str | None,
+    window_days: int,
+    period_start: datetime,
+    period_end: datetime,
+    markdown: str,
+    metrics: dict,
+    trigger: str = "manual",
+    push_status: str = "pending",
+    push_detail: str = "",
+) -> ReviewReportORM:
+    row = ReviewReportORM(
+        id=uuid4().hex,
+        kb_id=kb_id,
+        window_days=window_days,
+        period_start=period_start,
+        period_end=period_end,
+        markdown=markdown or "",
+        metrics=metrics or {},
+        trigger=trigger,
+        push_status=push_status,
+        push_detail=push_detail or "",
+        created_at=utcnow_naive(),
     )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
 
 
-class SqlAlchemyReviewRepository:
-    def __init__(self, db: Session, space_id: str) -> None:
-        self.db = db
-        self.space_id = space_id
+def get_report(db: Session, report_id: str) -> ReviewReportORM | None:
+    return db.get(ReviewReportORM, report_id)
 
-    def save(self, report: ReviewReport) -> None:
-        row = self.db.get(ReviewReportORM, report.id)
-        if row is None:
-            row = ReviewReportORM(
-                id=report.id,
-                window_days=report.window_days,
-                period_start=report.period_start,
-                period_end=report.period_end,
-                markdown=report.markdown,
-                metrics=report.metrics,
-                space_id=report.space_id,
-                created_at=report.created_at,
-            )
-            self.db.add(row)
-        else:
-            row.markdown = report.markdown
-            row.metrics = report.metrics
-        self.db.commit()
 
-    def get(self, report_id: str) -> ReviewReport | None:
-        row = self.db.get(ReviewReportORM, report_id)
-        if row is None or row.space_id != self.space_id:
-            return None
-        return _to_report(row)
+def list_reports(
+    db: Session,
+    kb_id: str | None = None,
+    limit: int = 20,
+) -> list[ReviewReportORM]:
+    stmt = select(ReviewReportORM)
+    if kb_id:
+        stmt = stmt.where(ReviewReportORM.kb_id == kb_id)
+    stmt = stmt.order_by(ReviewReportORM.created_at.desc()).limit(max(1, int(limit)))
+    return list(db.execute(stmt).scalars().all())
 
-    def list(self, limit: int = 50) -> list[ReviewReport]:
-        rows = self.db.execute(
-            select(ReviewReportORM)
-            .where(ReviewReportORM.space_id == self.space_id)
-            .order_by(ReviewReportORM.created_at.desc())
-            .limit(limit)
-        ).scalars()
-        return [_to_report(row) for row in rows]
 
-    def latest(self) -> ReviewReport | None:
-        row = (
-            self.db.execute(
-                select(ReviewReportORM)
-                .where(ReviewReportORM.space_id == self.space_id)
-                .order_by(ReviewReportORM.created_at.desc())
-                .limit(1)
-            )
-            .scalars()
-            .first()
-        )
-        return _to_report(row) if row else None
+def delete_report(db: Session, report_id: str) -> bool:
+    row = db.get(ReviewReportORM, report_id)
+    if row is None:
+        return False
+    db.delete(row)
+    db.commit()
+    return True
 
-    def delete(self, report_id: str) -> None:
-        row = self.db.get(ReviewReportORM, report_id)
-        if row is not None and row.space_id == self.space_id:
-            self.db.delete(row)
-            self.db.commit()
 
-    def count(self) -> int:
-        return int(
-            self.db.execute(
-                select(func.count())
-                .select_from(ReviewReportORM)
-                .where(ReviewReportORM.space_id == self.space_id)
-            ).scalar()
-            or 0
-        )
+def update_push_status(
+    db: Session,
+    report_id: str,
+    status: str,
+    detail: str = "",
+) -> ReviewReportORM | None:
+    """记录推送结果；失败也落库，界面才能显示「上次推送失败 + 原因」。"""
+    row = db.get(ReviewReportORM, report_id)
+    if row is None:
+        return None
+    row.push_status = status
+    row.push_detail = detail or ""
+    db.commit()
+    db.refresh(row)
+    return row

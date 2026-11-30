@@ -1,41 +1,122 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowUpRight,
   CalendarRange,
   Check,
   History,
-  Info,
   Loader2,
+  Settings2,
   Sparkles,
   Target,
   Trash2,
   TriangleAlert,
   X,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import Button from '../components/ui/Button'
 import { useToast } from '../components/ui/Toast'
 import MarkdownView from '../components/notes/MarkdownView'
+import { useKB } from '../context/KBContext'
 import {
   deletePlan,
-  getOverview,
   getPlan,
+  getPlanMeta,
   listPlans,
   planStream,
-  type OverviewData,
-  type PlanBrief,
-  type PlanDetail,
-  type PlanResult,
-  type PlanStep,
+  type PlanItem,
+  type PlanMeta,
 } from '../api/client'
-import { formatScore } from '../utils/format'
+import '../styles/notes-plan-review.css'
 
-type Notice = { kind: 'no_data' | 'no_plan' | 'error'; detail: string }
+const HORIZONS = [7, 14, 30] as const
 
-const NOTICE_TITLE: Record<Notice['kind'], string> = {
-  no_data: '还没有可以排计划的数据',
-  no_plan: '这次没排出计划',
-  error: '生成中断',
+const PHASE_LABEL: Record<string, string> = {
+  planning: '规划',
+  writing: '成文',
+}
+
+interface TimelineStep {
+  key: string
+  kind: 'phase' | 'tool'
+  name: string
+  label: string
+  status: string
+  detail?: string
+  result?: Record<string, unknown>
+}
+
+function stepLabel(name: string): string {
+  if (name.startsWith('tool:')) return `取数 · ${name.slice(5)}`
+  return PHASE_LABEL[name] ?? name ?? '步骤'
+}
+
+function stepKey(name: string): string {
+  return name.startsWith('tool:') ? `tool:${name.slice(5)}` : `phase:${name}`
+}
+
+function statusLabel(status: string): string {
+  if (!status) return ''
+  if (/fail|error/i.test(status)) return '失败'
+  if (/start|running|begin|pending|call/i.test(status)) return '进行中'
+  if (/done|end|ok|complete|success|finish/i.test(status)) return '完成'
+  return status
+}
+
+function isFailed(status: string): boolean {
+  return /fail|error/i.test(status)
+}
+
+function isPending(status: string): boolean {
+  return /start|running|begin|pending|call/i.test(status)
+}
+
+function upsertStep(prev: TimelineStep[], step: { name: string; status: string; detail?: string }): TimelineStep[] {
+  const key = stepKey(step.name)
+  const index = prev.findIndex((item) => item.key === key)
+  if (index < 0) {
+    return [
+      ...prev,
+      {
+        key,
+        kind: step.name.startsWith('tool:') ? 'tool' : 'phase',
+        name: step.name,
+        label: stepLabel(step.name),
+        status: step.status,
+        detail: step.detail,
+      },
+    ]
+  }
+  const next = prev.slice()
+  const current = next[index]
+  next[index] = {
+    ...current,
+    status: step.status || current.status,
+    detail: step.detail ?? current.detail,
+  }
+  return next
+}
+
+function attachTool(
+  prev: TimelineStep[],
+  tool: { name: string; result: Record<string, unknown> },
+): TimelineStep[] {
+  const key = `tool:${tool.name}`
+  const index = prev.findIndex((item) => item.key === key)
+  if (index < 0) {
+    return [
+      ...prev,
+      {
+        key,
+        kind: 'tool',
+        name: `tool:${tool.name}`,
+        label: stepLabel(`tool:${tool.name}`),
+        status: 'done',
+        result: tool.result,
+      },
+    ]
+  }
+  const next = prev.slice()
+  next[index] = { ...next[index], status: 'done', result: tool.result }
+  return next
 }
 
 function when(iso: string): string {
@@ -50,85 +131,89 @@ function when(iso: string): string {
 }
 
 /**
- * 计划助理（M7）。
+ * 学习计划（单 Agent）。
  *
- * 页面只保留三类用户真正关心的东西：自己的学习数据、助理的执行过程、最后那份计划。
- * 观察 / 规划 / 审核 / 写入的角色交接放在右栏，按「谁做了什么」平铺，
- * 不再展开原始工具入参与返回值。
+ * 一条 SSE 流经历三个阶段：规划 → 顺序调工具取数 → 流式成文。
+ * 页面把「用户关心的计划」放在左侧，把「Agent 做了什么」放在右侧，
+ * 工具返回值默认折叠，需要核对时才展开。
  */
 export default function Plan() {
+  const { current, ready } = useKB()
   const toast = useToast()
-  const navigate = useNavigate()
+  const kbId = current?.id
+
   const [goal, setGoal] = useState('')
+  const [horizon, setHorizon] = useState<number>(14)
   const [running, setRunning] = useState(false)
-  const [thinking, setThinking] = useState<{ step: number; steps_max: number } | null>(null)
-  const [steps, setSteps] = useState<PlanStep[]>([])
-  const [plan, setPlan] = useState<PlanResult | null>(null)
-  const [detail, setDetail] = useState<PlanDetail | null>(null)
-  const [notice, setNotice] = useState<Notice | null>(null)
-  const [hint, setHint] = useState('')
-  const [history, setHistory] = useState<PlanBrief[]>([])
-  const [overview, setOverview] = useState<OverviewData | null>(null)
+  const [steps, setSteps] = useState<TimelineStep[]>([])
+  const [streaming, setStreaming] = useState('')
+  const [detail, setDetail] = useState<PlanItem | null>(null)
+  const [error, setError] = useState('')
+  const [history, setHistory] = useState<PlanItem[]>([])
+  const [meta, setMeta] = useState<PlanMeta | null>(null)
+  const [tick, setTick] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
 
-  const loadHistory = useCallback(() => {
-    listPlans(20)
-      .then(setHistory)
-      .catch(() => undefined)
-  }, [])
+  const refreshHistory = () => setTick((t) => t + 1)
 
-  const loadStats = useCallback(() => {
-    getOverview()
-      .then(setOverview)
-      .catch(() => undefined)
+  useEffect(() => {
+    getPlanMeta()
+      .then(setMeta)
+      .catch(() => setMeta(null))
   }, [])
 
   useEffect(() => {
-    loadHistory()
-    loadStats()
-  }, [loadHistory, loadStats])
+    if (!ready) return
+    listPlans(kbId, 20)
+      .then(setHistory)
+      .catch(() => undefined)
+  }, [ready, kbId, tick])
+
+  const finish = async (planId: string) => {
+    try {
+      const data = await getPlan(planId)
+      setDetail(data)
+      setStreaming('')
+      refreshHistory()
+    } catch {
+      // 拉详情失败时保留流式正文，至少让用户看到已生成的内容
+    }
+  }
 
   const start = async () => {
     if (running) return
+    if (!goal.trim()) {
+      toast.warn('先写一句想达成的学习目标')
+      return
+    }
     setRunning(true)
-    setThinking(null)
     setSteps([])
-    setPlan(null)
+    setStreaming('')
     setDetail(null)
-    setNotice(null)
-    setHint('')
+    setError('')
 
     const controller = new AbortController()
     abortRef.current = controller
     try {
       await planStream(
-        { goal: goal.trim() },
+        { goal: goal.trim(), kb_id: kbId, horizon_days: horizon },
         {
-          onThinking: setThinking,
-          onStep: (step) => {
-            setThinking(null)
-            setSteps((prev) => [...prev, step])
+          onStep: (step) => setSteps((prev) => upsertStep(prev, step)),
+          onTool: (tool) => setSteps((prev) => attachTool(prev, tool)),
+          onDelta: (text) => setStreaming((prev) => prev + text),
+          onDone: (planId) => {
+            if (planId) void finish(planId)
           },
-          onPlan: (result) => {
-            setThinking(null)
-            setPlan(result)
-            loadHistory()
-            loadStats()
-          },
-          onNotice: setHint,
-          onNoData: (text) => setNotice({ kind: 'no_data', detail: text }),
-          onNoPlan: (info) => setNotice({ kind: 'no_plan', detail: info.detail }),
-          onError: (text) => setNotice({ kind: 'error', detail: text }),
+          onError: (message) => setError(message),
         },
         controller.signal,
       )
-    } catch (err) {
-      if ((err as Error).name !== 'AbortError') {
-        setNotice({ kind: 'error', detail: (err as Error).message })
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') {
+        setError((e as Error).message || '生成中断')
       }
     } finally {
       setRunning(false)
-      setThinking(null)
       abortRef.current = null
     }
   }
@@ -139,12 +224,11 @@ export default function Plan() {
     try {
       const data = await getPlan(id)
       setDetail(data)
-      setPlan(null)
+      setStreaming('')
+      setError('')
       setSteps([])
-      setNotice(null)
-      setHint('')
-    } catch (err) {
-      toast.error((err as Error).message)
+    } catch (e) {
+      toast.error((e as Error).message)
     }
   }
 
@@ -153,87 +237,25 @@ export default function Plan() {
     try {
       await deletePlan(id)
       if (detail?.id === id) setDetail(null)
-      loadHistory()
+      refreshHistory()
       toast.success('已删除')
-    } catch (err) {
-      toast.error((err as Error).message)
+    } catch (e) {
+      toast.error((e as Error).message)
     }
   }
 
-  // 历史详情里的过程记录与实时步骤结构不同，这里抹平成一套渲染
-  const timeline: PlanStep[] = detail
-    ? (detail.meta.steps ?? []).map((step, index) => ({
-        index: index + 1,
-        role: step.role,
-        role_label: step.role_label,
-        tool: step.tool,
-        label: step.label,
-        args: step.args ?? {},
-        ok: step.ok,
-        brief: step.brief ?? '',
-        preview: '',
-        elapsed_ms: step.elapsed_ms,
-      }))
-    : steps
-
-  const shown = detail ?? plan
-  const activeId = detail?.id ?? plan?.plan_id ?? null
-
-  // 审核与写入只留在运行账本里；页面上用一行摘要补齐后三位角色的交接
-  const verdict = detail?.meta.agents?.verdict
-  const passed = verdict ? verdict.passed !== false : true
-  const handoffs: PlanStep[] = shown
-    ? [
-        {
-          index: timeline.length + 1,
-          role: 'planner',
-          role_label: '规划员',
-          tool: 'propose_plan',
-          label: '撰写计划',
-          args: {},
-          ok: true,
-          brief: `起草 ${shown.markdown.length} 字，提交审核`,
-          preview: '',
-          elapsed_ms: 0,
-        },
-        {
-          index: timeline.length + 2,
-          role: 'verifier',
-          role_label: '审核员',
-          tool: 'verdict',
-          label: '审核计划',
-          args: {},
-          ok: passed,
-          brief: passed
-            ? verdict?.warnings?.length
-              ? `审核通过，${verdict.warnings.length} 条提示`
-              : '审核通过，内容与依据对得上'
-            : '审核未通过',
-          preview: '',
-          elapsed_ms: 0,
-        },
-        {
-          index: timeline.length + 3,
-          role: 'writer',
-          role_label: '记录员',
-          tool: 'save_plan',
-          label: '写入计划',
-          args: {},
-          ok: true,
-          brief: '已保存到学习计划',
-          preview: '',
-          elapsed_ms: 0,
-        },
-      ]
-    : []
-  const fullTimeline = [...timeline, ...handoffs]
+  const shown = detail?.markdown ?? streaming
+  const activeId = detail?.id ?? null
 
   return (
-    <section className="page">
+    <section className="page plan-page">
       <header className="page-head">
         <div>
-          <h1>计划助理</h1>
-          <p className="page-sub">说一句这周想学什么，助理会先看资料和错题，再给出一份 7 天计划。</p>
+          <h1>学习计划</h1>
+          <p className="page-sub">
+            单 Agent：规划 → 取数 → 成文。
+            {current ? `当前知识库：${current.name}。` : '当前没有知识库，计划将基于全部资料。'}
+          </p>
         </div>
         <div className="page-actions">
           {running ? (
@@ -242,41 +264,30 @@ export default function Plan() {
             </Button>
           ) : (
             <Button variant="primary" icon={<Sparkles size={15} />} onClick={start}>
-              开始制定计划
+              生成计划
             </Button>
           )}
         </div>
       </header>
 
-      <div className="plan-stats" aria-label="学习数据">
-        <div className="plan-stat">
-          <span className="plan-stat-value">
-            {overview ? overview.documents.total : '—'}
-            <i>份</i>
+      {meta && !meta.llm_configured && (
+        <div className="notice notice-warn">
+          <Settings2 />
+          <span>
+            还没有配置 LLM，计划无法生成。
+            <Link to="/settings" className="npr-inline-link">
+              去设置
+            </Link>
           </span>
-          <span className="plan-stat-label">资料</span>
         </div>
-        <div className="plan-stat">
-          <span className="plan-stat-value">
-            {overview ? overview.documents.chunks : '—'}
-            <i>个</i>
-          </span>
-          <span className="plan-stat-label">知识片段</span>
+      )}
+
+      {error && (
+        <div className="notice notice-warn">
+          <TriangleAlert />
+          <span>{error}</span>
         </div>
-        <div className="plan-stat">
-          <span className="plan-stat-value">
-            {overview && overview.practice.finished > 0 ? formatScore(overview.practice.avg_score) : '—'}
-          </span>
-          <span className="plan-stat-label">练习正确率</span>
-        </div>
-        <div className={`plan-stat${overview && overview.wrong.total > 0 ? ' is-danger' : ''}`}>
-          <span className="plan-stat-value">
-            {overview ? overview.wrong.total : '—'}
-            <i>道</i>
-          </span>
-          <span className="plan-stat-label">待复习错题</span>
-        </div>
-      </div>
+      )}
 
       <div className="workbench">
         <div className="card plan-panel">
@@ -286,71 +297,58 @@ export default function Plan() {
               className="input"
               value={goal}
               maxLength={200}
-              placeholder="补充目标（可选）：这周想搞明白什么？"
-              onChange={(event) => setGoal(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') start()
-              }}
+              placeholder="这周想学什么？例如：搞懂 B+ 树的插入与删除"
               disabled={running}
+              onChange={(e) => setGoal(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void start()
+              }}
             />
+            <select
+              className="select npr-horizon"
+              value={horizon}
+              disabled={running}
+              onChange={(e) => setHorizon(Number(e.target.value))}
+              aria-label="计划周期"
+            >
+              {HORIZONS.map((days) => (
+                <option key={days} value={days}>
+                  {days} 天
+                </option>
+              ))}
+            </select>
           </div>
-
-          {hint && (
-            <div className="chat-kb plan-hint">
-              <Info size={15} />
-              <div className="chat-kb-body">
-                <p className="chat-kb-title">当前知识库中还没有相关资料</p>
-                <p className="chat-kb-detail">{hint}</p>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => navigate('/library')}>
-                去导入资料
-              </Button>
-            </div>
-          )}
-
-          {notice && (
-            <div className={`chat-empty plan-notice is-${notice.kind === 'no_data' ? 'empty' : 'no_match'}`}>
-              <p className="chat-empty-title">
-                {notice.kind === 'error' ? <TriangleAlert size={14} /> : <CalendarRange size={14} />}
-                {NOTICE_TITLE[notice.kind]}
-              </p>
-              <p className="chat-empty-detail">{notice.detail}</p>
-              {notice.kind === 'no_data' && (
-                <Button size="sm" variant="ghost" onClick={() => navigate('/library')}>
-                  去导入资料
-                </Button>
-              )}
-              {notice.kind === 'no_plan' && (
-                <Button size="sm" variant="ghost" onClick={start}>
-                  再试一次
-                </Button>
-              )}
-            </div>
-          )}
 
           {shown ? (
             <div className="plan-body">
               <div className="plan-body-head">
                 <span className="plan-body-meta">
-                  {detail ? when(detail.created_at) : '刚刚生成'}
+                  {detail ? `${when(detail.created_at)} · ${detail.goal || '学习计划'}` : '正在生成…'}
                 </span>
                 {detail && (
-                  <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} onClick={(e) => removePlan(detail.id, e)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<Trash2 size={13} />}
+                    onClick={(e) => void removePlan(detail.id, e)}
+                  >
                     删除
                   </Button>
                 )}
               </div>
-              <MarkdownView markdown={shown.markdown} sources={[]} />
+              <MarkdownView markdown={shown} sources={[]} />
             </div>
           ) : (
-            !running &&
-            !notice && (
+            !running && (
               <div className="thread-empty plan-empty">
                 <span className="orb">
                   <Sparkles size={19} />
                 </span>
-                <h3>助理还没开始</h3>
-                <p>写一句这周想学什么（也可以不写），助理会先看资料和错题，再给你一份 7 天计划。</p>
+                <h3>还没有生成计划</h3>
+                <p>
+                  写一句目标，单 Agent 会先规划要查什么，再顺序调用工具读取资料与错题，
+                  最后把 {horizon} 天的安排写成一份 Markdown。
+                </p>
               </div>
             )
           )}
@@ -362,41 +360,60 @@ export default function Plan() {
               <h2>
                 <Sparkles size={15} /> 执行过程
               </h2>
+              <span className="head-note">规划 → 取数 → 成文</span>
             </div>
-            {fullTimeline.length > 0 ? (
-              <ol className="plan-steps" aria-label="助理的执行过程">
-                {fullTimeline.map((step) => (
-                  <li key={`${step.index}-${step.tool}`} className={`plan-step${step.ok ? '' : ' is-fail'}`}>
-                    <span className="plan-step-dot">
-                      {step.ok ? <Check size={11} /> : <X size={11} />}
-                    </span>
-                    <div className="plan-step-main">
-                      <div className="plan-step-head">
-                        {step.role_label && <span className="plan-step-role">{step.role_label}</span>}
-                        <span className="plan-step-label">{step.label}</span>
+            {steps.length > 0 ? (
+              <ol className="plan-steps" aria-label="单 Agent 的执行过程">
+                {steps.map((step) => {
+                  const failed = isFailed(step.status)
+                  const pending = isPending(step.status)
+                  return (
+                    <li
+                      key={step.key}
+                      className={`plan-step${failed ? ' is-fail' : ''}`}
+                    >
+                      <span className="plan-step-dot">
+                        {failed ? (
+                          <X size={11} />
+                        ) : pending ? (
+                          <Loader2 size={11} className="spin" />
+                        ) : (
+                          <Check size={11} />
+                        )}
+                      </span>
+                      <div className="plan-step-main">
+                        <div className="plan-step-head">
+                          <span className="plan-step-role">
+                            {step.kind === 'tool' ? '工具' : '阶段'}
+                          </span>
+                          <span className="plan-step-label">{step.label}</span>
+                          {statusLabel(step.status) && (
+                            <span className="muted npr-step-status">
+                              {statusLabel(step.status)}
+                            </span>
+                          )}
+                        </div>
+                        {step.detail && <p className="plan-step-brief">{step.detail}</p>}
+                        {step.result && Object.keys(step.result).length > 0 && (
+                          <details className="plan-tool-result">
+                            <summary>查看工具返回</summary>
+                            <pre>{JSON.stringify(step.result, null, 2)}</pre>
+                          </details>
+                        )}
                       </div>
-                      {step.brief && <p className="plan-step-brief">{step.brief}</p>}
-                      {step.session_id && (
-                        <button
-                          className="plan-step-go"
-                          onClick={() => navigate(`/practice?session=${step.session_id}`)}
-                        >
-                          去作答这套题 <ArrowUpRight size={11} />
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  )
+                })}
               </ol>
             ) : (
               <p className="plan-side-empty">
-                {running ? '助理正在准备第一步…' : '开始后，助理的每一步都会显示在这里。'}
+                {running ? '正在规划第一步…' : '生成后，规划、取数与成文的每一步都会显示在这里。'}
               </p>
             )}
             {running && (
               <p className="plan-thinking">
                 <Loader2 size={13} className="spin" />
-                {thinking ? '助理正在整理资料与错题…' : '正在收尾…'}
+                单 Agent 正在执行…
               </p>
             )}
           </div>
@@ -415,23 +432,23 @@ export default function Plan() {
                   <div
                     key={item.id}
                     className={`plan-history-item${activeId === item.id ? ' is-active' : ''}`}
-                    onClick={() => openPlan(item.id)}
+                    onClick={() => void openPlan(item.id)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(event) => {
-                      if (event.key === 'Enter') openPlan(item.id)
+                      if (event.key === 'Enter') void openPlan(item.id)
                     }}
                   >
                     <div className="plan-history-main">
-                      <span className="plan-history-title">{item.goal || item.excerpt}</span>
+                      <span className="plan-history-title">{item.goal || '未命名计划'}</span>
                       <span className="plan-history-meta">
-                        {when(item.created_at)} · {item.stats.documents} 份资料
+                        <CalendarRange size={11} /> {when(item.created_at)}
                       </span>
                     </div>
                     <button
                       className="icon-mini"
                       aria-label="删除这份计划"
-                      onClick={(event) => removePlan(item.id, event)}
+                      onClick={(event) => void removePlan(item.id, event)}
                     >
                       <Trash2 size={12} />
                     </button>

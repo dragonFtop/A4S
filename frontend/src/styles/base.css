@@ -22,8 +22,28 @@ body {
   line-height: var(--leading);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
   overflow-x: hidden;
   transition: background 320ms var(--ease-soft), color 320ms var(--ease-soft);
+}
+
+/* 桌面端选中文字时给一点颜色倾向，和蓝色信号保持一致 */
+::selection {
+  background: color-mix(in srgb, var(--amber-fill) 30%, transparent);
+  color: var(--ink);
+}
+
+/* 键盘聚焦统一走一圈柔和蓝环；鼠标点击不出现，避免到处是框 */
+:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* 顶部加载占位（路由懒加载）撑满内容区，别让标题左右跳 */
+.content > .spinner-box {
+  flex: 1;
+  min-height: 46vh;
 }
 
 h1,
@@ -76,17 +96,6 @@ code {
   border-radius: 5px;
   background: var(--surface-2);
   border: 1px solid var(--line);
-}
-
-::selection {
-  background: color-mix(in srgb, var(--amber-fill) 30%, transparent);
-  color: var(--ink);
-}
-
-:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-  border-radius: 8px;
 }
 
 /* 滚动条：细、暗、不抢视线 */
@@ -163,6 +172,51 @@ code {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* 列表与卡片的入场上浮：幅度更小，适合逐条错开 */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 轻弹出：标签、气泡这类小面积元素 */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 流式回答末尾的光标 */
+@keyframes caret-blink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
   }
 }
 

@@ -1,38 +1,33 @@
-"""sqlite-vec 向量存储实现。
+"""sqlite-vec 向量存储（v1 按 KB 维度分表 + staging 原子切换）。
 
-设计要点：
-- **分区键是 `space_id`，不是 `topic_id`。** 分区键唯一的作用是让 KNN 少扫数据，
-  所以必须选"每次查询都带的列"。空间隔离是强制的，每个查询都带 space_id；
-  主题筛选是可选的，只有用户主动选了才带。选 topic 当分区键，等于大多数查询
-  全表扫，而且别的用户的数据会挤掉你的候选（top-K 被稀释）。
-- chunk 正文与定位信息存在关系库 `chunks` 表，本表只存 `chunk_id + 向量 + 分区键`。
-  主题过滤走 `allowed_chunk_ids`（检索后置），因为 vec0 0.1.9 不允许在 KNN 里
-  过滤辅助列，也无法同时有两个分区键。
-- 向量维度由配置决定；模型切换后维度不符时拒绝写入并提示重建索引。
+设计要点
+--------
+- **每个维度一张活跃表**：`vec_512 / vec_768 / vec_1024`。KB 的维度由探针向量
+  实测写回，因此同一进程里可能同时存在不同维度的 KB，不能再用「一张表 + 全局维度」。
+- **分区键是 `kb_id`**：向量查询每次都必须带 KB，kb_id 作为 partition key 让 KNN
+  只扫本库数据，既保证隔离，也避免别的库把 Top-K 名额挤掉。
+- **staging 表 `vec_stage_{dim}`**：索引重建时先把新向量写进 staging，全部成功后再
+  用一个事务「删旧活跃行 + 搬 staging 行」完成原子切换；重建失败只需丢弃 staging，
+  旧索引始终可查。
+- vec0 0.1.9 只有一列能做 partition key，所以 staging 里的 `kb_id/build_id` 是普通
+  元数据列，切换时用 SQL 过滤。
+- chunk 正文与定位信息在关系库 `chunk` 表；本模块只存 `chunk_id + 向量 + kb_id`。
 """
 
 from __future__ import annotations
 
 import logging
-import re
+import struct
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 logger = logging.getLogger(__name__)
 
-TABLE = "vec_chunks"
+# 允许的向量维度。与 knowledge_base.dim 的取值一致；其它维度直接拒绝，
+# 避免悄悄建出一张没人会查的表。
+ALLOWED_DIMS = (512, 768, 1024)
 VEC_LOADER_ATTR = "_a4s_vec_loaded"
-
-# 分区键列名。改动它会触发一次不重算向量的自愈迁移。
-PARTITION_COLUMN = "space_id"
-
-# 自动迁移的行数上限：迁移要把向量读进内存，超过这个量就交给"重建索引"，
-# 免得启动时吃掉几百 MB。当前规模（万级以内）远低于此。
-_AUTO_MIGRATE_LIMIT = 50_000
-
-_PARTITION_RE = re.compile(r"(\w+)\s+TEXT\s+partition\s+key", re.IGNORECASE)
-_DIM_RE = re.compile(r"FLOAT\[(\d+)\]", re.IGNORECASE)
 
 
 def attach_sqlite_vec(engine: Engine) -> bool:
@@ -65,256 +60,268 @@ def attach_sqlite_vec(engine: Engine) -> bool:
 
 
 class VecDimensionMismatch(RuntimeError):
-    """向量维度与已有索引不一致，必须重建索引。"""
+    """向量维度不合法或与已有索引不一致，必须重建索引。"""
+
+
+def _validate_dim(dim: int) -> int:
+    if dim not in ALLOWED_DIMS:
+        raise VecDimensionMismatch(
+            f"不支持的向量维度 {dim}，只允许 {', '.join(map(str, ALLOWED_DIMS))}"
+        )
+    return dim
+
+
+def _serialize(vector: list[float]) -> bytes:
+    import sqlite_vec
+
+    return sqlite_vec.serialize_float32(vector)
+
+
+def _deserialize(blob: bytes, dim: int) -> list[float]:
+    if len(blob) != dim * 4:
+        raise VecDimensionMismatch(
+            f"向量字节长度 {len(blob)} 与维度 {dim} 不符，请重建索引"
+        )
+    return list(struct.unpack(f"<{dim}f", blob))
 
 
 class SqliteVecStore:
-    """向量库端口的具体实现。所有方法都自己开连接，短事务，不持有状态。"""
+    """向量库端口的具体实现。短事务、不持有业务状态。"""
 
-    def __init__(self, engine: Engine, dimension: int) -> None:
+    def __init__(self, engine: Engine) -> None:
         self.engine = engine
-        self.dimension = dimension
 
     # ---------- 结构 ----------
 
-    def _create_sql(self) -> str:
-        return f"""CREATE VIRTUAL TABLE {TABLE} USING vec0(
+    def table_name(self, dim: int) -> str:
+        return f"vec_{_validate_dim(dim)}"
+
+    def stage_table_name(self, dim: int) -> str:
+        return f"vec_stage_{_validate_dim(dim)}"
+
+    def _create_active_sql(self, dim: int) -> str:
+        return f"""CREATE VIRTUAL TABLE IF NOT EXISTS {self.table_name(dim)} USING vec0(
             chunk_id TEXT PRIMARY KEY,
-            embedding FLOAT[{self.dimension}] distance_metric=cosine,
-            {PARTITION_COLUMN} TEXT partition key
+            embedding FLOAT[{dim}] distance_metric=cosine,
+            kb_id TEXT partition key
         )"""
 
-    def ensure_schema(self) -> None:
-        schema = self._existing_schema()
-        if schema is None:
-            with self.engine.begin() as conn:
-                conn.execute(text(self._create_sql()))
-            return
+    def _create_stage_sql(self, dim: int) -> str:
+        # 只有一列能当 partition key，这里留给向量本身；kb_id/build_id 是元数据列。
+        return f"""CREATE VIRTUAL TABLE IF NOT EXISTS {self.stage_table_name(dim)} USING vec0(
+            chunk_id TEXT PRIMARY KEY,
+            embedding FLOAT[{dim}],
+            kb_id TEXT,
+            build_id TEXT
+        )"""
 
-        dim = _parse_dimension(schema)
-        if dim is not None and dim != self.dimension:
-            # 不自动删表——那会静默丢数据。交给上层提示用户重建索引。
-            logger.warning(
-                "向量索引维度为 %s，当前配置为 %s，检索结果不可用，需要重建索引",
-                dim,
-                self.dimension,
-            )
-            return
-
-        partition = _parse_partition(schema)
-        if partition != PARTITION_COLUMN:
-            self._migrate_partition(partition)
-
-    def _migrate_partition(self, old_column: str | None) -> None:
-        """把分区键从旧列迁到 space_id，**不重算向量**。
-
-        vec0 不支持改分区键，也不支持 RENAME（只改主表、影子表不跟着改），
-        所以只能读出来重建。整段放在一个事务里：SQLite 的 DDL 是事务性的，
-        中途失败会整体回滚，不会出现"表没了、向量也没了"。
-        """
-        with self.engine.connect() as conn:
-            total = conn.exec_driver_sql(f"SELECT count(*) FROM {TABLE}").scalar() or 0
-        if total > _AUTO_MIGRATE_LIMIT:
-            logger.warning(
-                "向量索引分区键为 %s，需要迁移为 %s，但现有 %s 条超过自动迁移上限，"
-                "请到设置页重建索引",
-                old_column or "?",
-                PARTITION_COLUMN,
-                total,
-            )
-            return
-
+    def ensure_dim_table(self, dim: int) -> None:
+        """确保该维度的活跃表与 staging 表存在；已有表的维度必须一致。"""
+        _validate_dim(dim)
+        self._assert_existing_dim(self.table_name(dim), dim)
+        self._assert_existing_dim(self.stage_table_name(dim), dim)
         with self.engine.begin() as conn:
-            rows = conn.exec_driver_sql(f"SELECT chunk_id, embedding FROM {TABLE}").fetchall()
-            # 片段还在不在决定它该挂哪个空间；孤儿向量（chunk 已删）直接丢弃，
-            # 它们本来就检索不到（取不到正文）。
-            owners = dict(conn.exec_driver_sql("SELECT id, space_id FROM chunks").fetchall())
+            conn.execute(text(self._create_active_sql(dim)))
+            conn.execute(text(self._create_stage_sql(dim)))
 
-            conn.exec_driver_sql(f"DROP TABLE {TABLE}")
-            conn.exec_driver_sql(self._create_sql())
+    def _assert_existing_dim(self, table: str, dim: int) -> None:
+        schema = self._table_sql(table)
+        if schema is None:
+            return
+        existing = self._parse_dim(schema)
+        if existing is not None and existing != dim:
+            raise VecDimensionMismatch(
+                f"向量表 {table} 实际维度为 {existing}，期望 {dim}，请重建索引"
+            )
 
-            payload = []
-            orphaned = 0
-            for chunk_id, embedding in rows:
-                space_id = owners.get(chunk_id)
-                if space_id is None:
-                    orphaned += 1
-                    continue
-                payload.append((chunk_id, embedding, space_id))
-
-            if payload:
-                conn.exec_driver_sql(
-                    f"INSERT INTO {TABLE}(chunk_id, embedding, {PARTITION_COLUMN}) "
-                    "VALUES (?, ?, ?)",
-                    payload,
-                )
-
-        logger.info(
-            "向量索引分区键已从 %s 迁移为 %s：搬移 %s 条，丢弃孤儿 %s 条（向量未重算）",
-            old_column or "?",
-            PARTITION_COLUMN,
-            len(payload),
-            orphaned,
-        )
-
-    def _existing_schema(self) -> str | None:
+    def _table_sql(self, table: str) -> str | None:
         with self.engine.connect() as conn:
             row = conn.execute(
-                text("SELECT sql FROM sqlite_master WHERE name = :n"), {"n": TABLE}
+                text("SELECT sql FROM sqlite_master WHERE type='table' AND name = :n"),
+                {"n": table},
             ).fetchone()
         if not row or not row[0]:
             return None
         return str(row[0])
 
-    def _existing_dimension(self) -> int | None:
-        schema = self._existing_schema()
-        return _parse_dimension(schema) if schema else None
+    @staticmethod
+    def _parse_dim(schema: str) -> int | None:
+        import re
 
-    def index_dimension(self) -> int | None:
-        return self._existing_dimension()
+        match = re.search(r"FLOAT\[(\d+)\]", schema, re.IGNORECASE)
+        return int(match.group(1)) if match else None
 
-    def is_compatible(self) -> bool:
-        dim = self._existing_dimension()
-        return dim is None or dim == self.dimension
-
-    def reset(self) -> None:
-        """删表重建。只在用户明确同意重建索引时调用。"""
-        with self.engine.begin() as conn:
-            conn.execute(text(f"DROP TABLE IF EXISTS {TABLE}"))
-        self.ensure_schema()
+    def exists(self, dim: int) -> bool:
+        """活跃向量表是否存在。"""
+        return self._table_sql(self.table_name(dim)) is not None
 
     # ---------- 写入 ----------
 
-    def add(self, items: list[tuple[str, list[float], str]]) -> None:
-        """items: [(chunk_id, vector, space_id)]"""
-        if not items:
-            return
-        if not self.is_compatible():
-            raise VecDimensionMismatch(
-                f"向量维度不一致：索引 {self.index_dimension()}，配置 {self.dimension}，请重建索引"
-            )
-        import sqlite_vec
+    def upsert(self, dim: int, rows: list[tuple[str, list[float], str]]) -> None:
+        """增量入库：rows = [(chunk_id, vector, kb_id)]。
 
+        vec0 不支持 INSERT OR REPLACE，所以先按 chunk_id 删除再插入；
+        两步放在同一事务里，避免出现「删了没插」的空窗。
+        """
+        if not rows:
+            return
+        _validate_dim(dim)
+        self._check_vector_lengths(dim, rows)
+        self.ensure_dim_table(dim)
+
+        table = self.table_name(dim)
+        delete_stmt = text(f"DELETE FROM {table} WHERE chunk_id IN :ids").bindparams(
+            bindparam("ids", expanding=True)
+        )
+        with self.engine.begin() as conn:
+            conn.execute(delete_stmt, {"ids": [row[0] for row in rows]})
+            conn.exec_driver_sql(
+                f"INSERT INTO {table}(chunk_id, embedding, kb_id) VALUES (?, ?, ?)",
+                [(chunk_id, _serialize(vector), kb_id) for chunk_id, vector, kb_id in rows],
+            )
+
+    def stage(self, dim: int, build_id: str, rows: list[tuple[str, list[float], str]]) -> None:
+        """把一批重建结果追加到 staging。
+
+        同一个 build_id 允许分多次调用（分页/分批）；调用方在开始前用
+        ``discard_build`` 清空旧的同 id 数据，避免重复。
+        """
+        _validate_dim(dim)
+        if not build_id:
+            raise ValueError("stage 必须带 build_id")
+        self.ensure_dim_table(dim)
+        if not rows:
+            return
+        self._check_vector_lengths(dim, rows)
+
+        table = self.stage_table_name(dim)
         with self.engine.begin() as conn:
             conn.exec_driver_sql(
-                f"INSERT OR REPLACE INTO {TABLE}(chunk_id, embedding, {PARTITION_COLUMN}) "
-                "VALUES (?, ?, ?)",
+                f"INSERT INTO {table}(chunk_id, embedding, kb_id, build_id) "
+                "VALUES (?, ?, ?, ?)",
                 [
-                    (chunk_id, sqlite_vec.serialize_float32(vector), space_id)
-                    for chunk_id, vector, space_id in items
+                    (chunk_id, _serialize(vector), kb_id, build_id)
+                    for chunk_id, vector, kb_id in rows
                 ],
             )
 
-    def delete_chunks(self, chunk_ids: list[str]) -> None:
+    def commit_build(self, dim: int, kb_id: str, build_id: str) -> int:
+        """单事务完成索引切换：删该 KB 活跃行 → 搬 staging → 清 staging。"""
+        _validate_dim(dim)
+        if not kb_id or not build_id:
+            raise ValueError("commit_build 需要 kb_id 与 build_id")
+        self.ensure_dim_table(dim)
+
+        table = self.table_name(dim)
+        stage = self.stage_table_name(dim)
+        with self.engine.begin() as conn:
+            count = conn.execute(
+                text(f"SELECT count(*) FROM {stage} WHERE build_id = :b AND kb_id = :k"),
+                {"b": build_id, "k": kb_id},
+            ).scalar()
+            conn.execute(text(f"DELETE FROM {table} WHERE kb_id = :k"), {"k": kb_id})
+            conn.execute(
+                text(
+                    f"INSERT INTO {table}(chunk_id, embedding, kb_id) "
+                    f"SELECT chunk_id, embedding, kb_id FROM {stage} "
+                    "WHERE build_id = :b AND kb_id = :k"
+                ),
+                {"b": build_id, "k": kb_id},
+            )
+            conn.execute(text(f"DELETE FROM {stage} WHERE build_id = :b"), {"b": build_id})
+        return int(count or 0)
+
+    def discard_build(self, dim: int, build_id: str) -> None:
+        _validate_dim(dim)
+        if not build_id:
+            return
+        if self._table_sql(self.stage_table_name(dim)) is None:
+            return
+        with self.engine.begin() as conn:
+            conn.execute(
+                text(f"DELETE FROM {self.stage_table_name(dim)} WHERE build_id = :b"),
+                {"b": build_id},
+            )
+
+    def delete_chunks(self, dim: int, chunk_ids: list[str]) -> None:
         if not chunk_ids:
             return
-        stmt = text(f"DELETE FROM {TABLE} WHERE chunk_id IN :ids").bindparams(
+        _validate_dim(dim)
+        if not self.exists(dim):
+            return
+        stmt = text(f"DELETE FROM {self.table_name(dim)} WHERE chunk_id IN :ids").bindparams(
             bindparam("ids", expanding=True)
         )
         with self.engine.begin() as conn:
             conn.execute(stmt, {"ids": list(chunk_ids)})
 
-    def repartition(self, chunk_ids: list[str], space_id: str) -> int:
-        """把片段改到另一个空间分区（跨空间搬资料时用）。
-
-        vec0 不能原地改分区键，但向量可以原样读回再插入——
-        所以搬动资料不需要重新做 embedding。
-        """
-        if not chunk_ids:
-            return 0
-        ids = list(chunk_ids)
-        select_stmt = text(
-            f"SELECT chunk_id, embedding FROM {TABLE} WHERE chunk_id IN :ids"
-        ).bindparams(bindparam("ids", expanding=True))
-        delete_stmt = text(f"DELETE FROM {TABLE} WHERE chunk_id IN :ids").bindparams(
-            bindparam("ids", expanding=True)
-        )
-        with self.engine.begin() as conn:
-            rows = conn.execute(select_stmt, {"ids": ids}).fetchall()
-            if not rows:
-                return 0
-            conn.execute(delete_stmt, {"ids": ids})
-            conn.exec_driver_sql(
-                f"INSERT INTO {TABLE}(chunk_id, embedding, {PARTITION_COLUMN}) VALUES (?, ?, ?)",
-                [(row[0], row[1], space_id) for row in rows],
-            )
-        return len(rows)
-
-    # ---------- 检索 ----------
+    # ---------- 检索 / 读取 ----------
 
     def search(
         self,
+        dim: int,
         vector: list[float],
-        top_k: int = 5,
-        *,
-        space_id: str,
-        allowed_chunk_ids: set[str] | None = None,
+        kb_id: str,
+        k: int = 5,
     ) -> list[tuple[str, float]]:
         """返回 [(chunk_id, distance)]，按距离升序（越小越相似）。
 
-        `space_id` 是**必填关键字参数**：它同时是分区键和隔离边界，
-        漏传就不该有结果，而不是"返回全站"。这里不设默认值，让漏传直接报错。
-
-        allowed_chunk_ids 用于"按主题/标签圈定"这类无法下推的过滤，
-        此时先取 top_k * oversample 再截断，避免过滤后不足。
+        kb_id 必填：它同时是分区键和隔离边界，漏传应直接报错而不是返回全库。
         """
-        import sqlite_vec
-
-        if not space_id:
-            raise ValueError("检索必须带 space_id：向量表按空间分区，无空间即无结果")
-
-        if not self.is_compatible():
+        _validate_dim(dim)
+        if not kb_id:
+            raise ValueError("向量检索必须带 kb_id：索引按知识库隔离")
+        if len(vector) != dim:
             raise VecDimensionMismatch(
-                f"向量维度不一致：索引 {self.index_dimension()}，配置 {self.dimension}，请重建索引"
+                f"查询向量维度 {len(vector)} 与索引维度 {dim} 不一致"
             )
-
-        oversample = 4 if allowed_chunk_ids else 1
-        k = max(top_k * oversample, top_k)
+        if not self.exists(dim):
+            return []
 
         sql = (
-            f"SELECT chunk_id, distance FROM {TABLE} "
-            "WHERE embedding MATCH :v AND k = :k AND space_id = :space"
+            f"SELECT chunk_id, distance FROM {self.table_name(dim)} "
+            "WHERE embedding MATCH :v AND k = :k AND kb_id = :kb "
+            "ORDER BY distance"
         )
-        params: dict = {
-            "v": sqlite_vec.serialize_float32(vector),
-            "k": k,
-            "space": space_id,
-        }
-        sql += " ORDER BY distance"
-
-        with self.engine.connect() as conn:
-            rows = conn.exec_driver_sql(sql, params).fetchall()
-
-        results = [(r[0], float(r[1])) for r in rows]
-        if allowed_chunk_ids is not None:
-            results = [r for r in results if r[0] in allowed_chunk_ids]
-        return results[:top_k]
-
-    # ---------- 统计 ----------
-
-    def count(self) -> int:
-        if self._existing_dimension() is None:
-            return 0
-        with self.engine.connect() as conn:
-            row = conn.exec_driver_sql(f"SELECT count(*) FROM {TABLE}").fetchone()
-        return int(row[0]) if row else 0
-
-    def count_by_space(self) -> dict[str, int]:
-        """各空间的向量条数。运维排查用（索引健康、孤儿检测）。"""
-        if self._existing_dimension() is None:
-            return {}
         with self.engine.connect() as conn:
             rows = conn.exec_driver_sql(
-                f"SELECT {PARTITION_COLUMN}, count(*) FROM {TABLE} GROUP BY {PARTITION_COLUMN}"
+                sql,
+                {"v": _serialize(vector), "k": max(int(k), 1), "kb": kb_id},
             ).fetchall()
-        return {r[0]: int(r[1]) for r in rows}
+        return [(row[0], float(row[1])) for row in rows]
 
+    def read_vectors(self, dim: int, kb_id: str, limit: int = 2000) -> list[list[float]]:
+        """读取某 KB 的活跃向量（阈值标定采样用）。"""
+        _validate_dim(dim)
+        if not self.exists(dim):
+            return []
+        with self.engine.connect() as conn:
+            rows = conn.exec_driver_sql(
+                f"SELECT embedding FROM {self.table_name(dim)} WHERE kb_id = ? LIMIT ?",
+                (kb_id, max(int(limit), 0)),
+            ).fetchall()
+        return [_deserialize(row[0], dim) for row in rows]
 
-def _parse_dimension(schema: str) -> int | None:
-    match = _DIM_RE.search(schema)
-    return int(match.group(1)) if match else None
+    def count(self, dim: int, kb_id: str | None = None) -> int:
+        _validate_dim(dim)
+        if not self.exists(dim):
+            return 0
+        table = self.table_name(dim)
+        sql = f"SELECT count(*) FROM {table}"
+        params: dict = {}
+        if kb_id is not None:
+            sql += " WHERE kb_id = :kb"
+            params["kb"] = kb_id
+        with self.engine.connect() as conn:
+            row = conn.execute(text(sql), params).fetchone()
+        return int(row[0]) if row else 0
 
-
-def _parse_partition(schema: str) -> str | None:
-    match = _PARTITION_RE.search(schema)
-    return match.group(1) if match else None
+    @staticmethod
+    def _check_vector_lengths(
+        dim: int, rows: list[tuple[str, list[float], str]]
+    ) -> None:
+        for chunk_id, vector, _kb_id in rows:
+            if len(vector) != dim:
+                raise VecDimensionMismatch(
+                    f"片段 {chunk_id} 的向量维度为 {len(vector)}，索引维度为 {dim}"
+                )

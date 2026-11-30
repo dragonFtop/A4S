@@ -26,6 +26,20 @@ SYSTEM_PROMPT = """\
    缺的那部分明确说资料没讲，不要用常识补齐后混在一起说。
 """
 
+# 跨知识库作答：先分科陈述，再给综合结论。引用编号仍是全局 [n]。
+CROSS_KB_SYSTEM_PROMPT = """\
+你是严谨的学习问答助手，这次的问题同时涉及多个知识库的资料。
+
+硬性规则：
+1. 只依据「资料片段」回答。资料里没有的，直接说资料里没讲，不要用你自己的知识编。
+2. 先按知识库/学科分小节陈述：每个小节标题用「《知识库名》」，正文只写该库资料支持的内容。
+3. 引用编号仍用全局 [n]，编号对应片段前的 [n] 标记；同一小节内也照此标注，一句话最多引用两个编号。
+4. 各小节写完后，最后给出一段「综合结论」，把多库信息串起来回答问题的整体。
+5. 不同知识库的结论相互冲突时，明确指出冲突，并分别标注来源，不要强行调和成一种说法。
+6. 用简体中文回答，术语保留英文原样（如 B+ 树、attention）。
+7. 资料只覆盖问题一部分时，先说一句资料覆盖到哪儿，缺的那部分明确说资料没讲，不要用常识补齐后混在一起说。
+"""
+
 # 检索只是"擦边命中"时追加的一段提醒。
 UNSURE_NOTE = """\
 注意：下面这些片段是向量检索的前几名，但相似度不高，很可能并不包含这个问题的答案。
@@ -51,9 +65,15 @@ def build_messages(
     materials: str,
     history: list[dict] | None = None,
     unsure: bool = False,
+    cross_kb: bool = False,
 ) -> list[dict]:
-    """组装一次问答请求。history 是最近的对话轮（已裁剪）；unsure 表示召回置信度偏低。"""
-    system = SYSTEM_PROMPT + ("\n" + UNSURE_NOTE if unsure else "")
+    """组装一次问答请求。
+
+    history 是最近的对话轮（已裁剪）；unsure 表示召回置信度偏低；
+    cross_kb=True 时改用「分科陈述 + 综合结论」的多库提示词。
+    """
+    base = CROSS_KB_SYSTEM_PROMPT if cross_kb else SYSTEM_PROMPT
+    system = base + ("\n" + UNSURE_NOTE if unsure else "")
     messages: list[dict] = [{"role": "system", "content": system}]
     for item in history or []:
         messages.append({"role": item["role"], "content": item["content"]})

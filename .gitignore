@@ -29,6 +29,8 @@ Thumbs.db
 .workbuddy/
 .archify/
 .trae/
+.claude/
+.screenshots/
 
 # Playwright 导出的页面快照，调试用完即弃
 web1.yaml

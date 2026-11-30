@@ -69,58 +69,55 @@ def _metric_card(label: str, value: str, hint: str = "") -> str:
     )
 
 
+def _fmt_day(value) -> str:
+    """DateTime 列是朴素 UTC；邮件面向本地读者，转成本地日期。"""
+    from datetime import timezone
+
+    if value is None:
+        return ""
+    if getattr(value, "tzinfo", None) is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone().strftime("%Y-%m-%d")
+
+
 def build_report_html(report: ReviewReport, link: str = "http://localhost:5173/review") -> str:
     """把报告的 metrics 渲染成邮件正文。
 
-    只取关键数字与错题 TOP5，不把整份 Markdown 塞进邮件——邮件是「提醒你去看」，
-    不是阅读器。正文太长在手机上会被折叠成一片空白。
+    指标是 `review_report.metrics` 的**扁平快照**（documents_added 等），
+    不把整份 Markdown 塞进邮件——邮件是「提醒你去看」，不是阅读器。
     """
     metrics = report.metrics or {}
-    documents = metrics.get("documents", {})
-    practice = metrics.get("practice", {})
-    wrong = metrics.get("wrong", {})
-    top = wrong.get("top", [])[:5]
-    period = metrics.get("period", {})
+    documents = int(metrics.get("documents_added") or 0)
+    chunks = int(metrics.get("chunks_added") or 0)
+    sessions = int(metrics.get("practice_sessions") or 0)
+    answers = int(metrics.get("answers") or 0)
+    accuracy = float(metrics.get("accuracy") or 0)
+    wrong_new = int(metrics.get("wrong_new") or 0)
+    wrong_due = int(metrics.get("wrong_due") or 0)
 
     cards = (
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
         "<tr>"
-        + _metric_card("新增资料", f"{documents.get('total', 0)} 份", f"{documents.get('chunks', 0)} 个片段")
+        + _metric_card("新增资料", f"{documents} 份", f"{chunks} 个片段")
         + '<td style="width:12px;"></td>'
-        + _metric_card("完成练习", f"{practice.get('sessions', 0)} 套", f"{practice.get('answered', 0)} 题")
+        + _metric_card("完成练习", f"{sessions} 套", f"作答 {answers} 题")
         + "</tr><tr><td colspan=\"3\" style=\"height:12px;\"></td></tr><tr>"
-        + _metric_card("正确率", f"{practice.get('accuracy', 0)}%", f"答对 {practice.get('correct', 0)} 题")
+        + _metric_card("正确率", f"{accuracy:g}%", f"新增错题 {wrong_new} 道")
         + '<td style="width:12px;"></td>'
-        + _metric_card("错题", f"{wrong.get('total', 0)} 道", f"重复错 {wrong.get('repeat_count', 0)} 道")
+        + _metric_card("待复习", f"{wrong_due} 道", "已到期的错题")
         + "</tr></table>"
     )
 
-    if top:
-        rows = "".join(
-            f'<tr><td style="padding:10px 0;border-bottom:1px solid #eef0f3;">'
-            f'<div style="font-size:14px;color:#111827;line-height:1.5;">{_esc(item["stem"])}</div>'
-            f'<div style="font-size:12px;color:#8a8f98;margin-top:4px;">'
-            f"错 {item['wrong_count']} 次 · {_esc(item.get('topic_name', '未分类'))}"
-            f"</div></td></tr>"
-            for item in top
-        )
-        wrong_block = (
-            '<h2 style="font-size:15px;color:#111827;margin:26px 0 10px;">错得最多的题</h2>'
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows}</table>'
+    if wrong_new or wrong_due:
+        hint = (
+            '<p style="font-size:14px;color:#374151;line-height:1.7;margin:14px 0 0;">'
+            f"本期新增错题 {wrong_new} 道，当前有 {wrong_due} 道到期未复习。"
+            "完整分析与建议在应用里查看。</p>"
         )
     else:
-        wrong_block = (
-            '<h2 style="font-size:15px;color:#111827;margin:26px 0 10px;">错题</h2>'
-            '<p style="font-size:14px;color:#6b7280;margin:0;">这段周期没有新增错题。</p>'
-        )
-
-    weak = (metrics.get("wrong", {}) or {}).get("by_topic", [])[:3]
-    weak_line = ""
-    if weak:
-        names = "、".join(_esc(item["name"]) for item in weak)
-        weak_line = (
+        hint = (
             '<p style="font-size:14px;color:#374151;line-height:1.7;margin:14px 0 0;">'
-            f"错题集中在：{names}。完整分析与建议在应用里。</p>"
+            "本期没有新增或到期的错题。完整分析与建议在应用里查看。</p>"
         )
 
     return f"""<!DOCTYPE html>
@@ -131,11 +128,10 @@ def build_report_html(report: ReviewReport, link: str = "http://localhost:5173/r
 <tr><td>
   <div style="font-size:12px;color:#8a8f98;letter-spacing:.04em;">A4S 学习回顾</div>
   <h1 style="font-size:20px;color:#111827;margin:6px 0 4px;font-weight:600;">最近 {report.window_days} 天的学习情况</h1>
-  <div style="font-size:13px;color:#8a8f98;">{_esc(period.get("start", "")[:10])} → {_esc(period.get("end", "")[:10])}</div>
+  <div style="font-size:13px;color:#8a8f98;">{_esc(_fmt_day(report.period_start))} → {_esc(_fmt_day(report.period_end))}</div>
   <div style="height:20px;"></div>
   {cards}
-  {weak_line}
-  {wrong_block}
+  {hint}
   <div style="margin-top:26px;">
     <a href="{link}" style="display:inline-block;background:#1f2937;color:#ffffff;text-decoration:none;
       font-size:14px;padding:11px 20px;border-radius:9px;">查看完整报告</a>
@@ -233,6 +229,8 @@ class SmtpNotifier(Notifier):
             return NotifyResult(ok=False, detail=f"收件人被拒绝：{self.to}")
         except (smtplib.SMTPException, OSError) as exc:
             return NotifyResult(ok=False, detail=f"{type(exc).__name__}: {str(exc)[:160]}")
+        except Exception as exc:  # noqa: BLE001  任何发信异常都转成失败结果，不向上抛
+            return NotifyResult(ok=False, detail=f"{type(exc).__name__}: {str(exc)[:160]}")
 
         return NotifyResult(ok=True, detail=f"已发送至 {self.to}")
 
@@ -240,7 +238,10 @@ class SmtpNotifier(Notifier):
 
     def send_report(self, report: ReviewReport, summary_html: str = "") -> NotifyResult:
         subject = f"A4S 学习回顾 · 最近 {report.window_days} 天"
-        html = summary_html or build_report_html(report)
+        try:
+            html = summary_html or build_report_html(report)
+        except Exception as exc:  # noqa: BLE001  邮件内容生成失败也返回结果而非抛异常
+            return NotifyResult(ok=False, detail=f"邮件内容生成失败：{exc}")
         return self._send(subject, html)
 
     def send_test(self) -> NotifyResult:

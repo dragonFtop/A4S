@@ -9,5 +9,3 @@ alembic==1.14.0
 python-multipart==0.0.20
 httpx==0.28.1
 apscheduler==3.11.0
-# 网页导入：正文提取 + HTML→Markdown（依赖 lxml，Windows 有 wheel）
-trafilatura==2.4.0

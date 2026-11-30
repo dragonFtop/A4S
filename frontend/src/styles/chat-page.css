@@ -1,0 +1,348 @@
+/* 问答页（PRD_v2）：范围条、来源分组、角标高亮、错题提醒。
+   只加本页自有类，复用 pages.css 里既有的 chat-* 结构。 */
+
+.chat-page .chat-scope-kb {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 18rem;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-page .chat-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-page .chat-examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* 历史会话条：位于范围条上方，同一套胶囊样式 */
+.chat-page .chat-sessions {
+  margin-bottom: 8px;
+}
+
+.chat-page .chat-sessions .chat-scope-select {
+  min-width: 220px;
+  max-width: 22rem;
+}
+
+/* ---------- 来源面板 ---------- */
+
+.chat-page .chat-sources-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: var(--f-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.chat-page .chat-sources-head:hover {
+  color: var(--ink-2);
+}
+
+.chat-page .chat-sources-head svg {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.chat-page .chat-sources-head svg.is-open {
+  transform: rotate(180deg);
+}
+
+.chat-page .chat-sources-sub {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+.chat-page .chat-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-page .chat-source-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-page .chat-source-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.chat-page .chat-source-group-name {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.chat-page .chat-source {
+  scroll-margin: 16px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.chat-page .chat-source.is-cite-target {
+  border-color: var(--amber-line);
+  box-shadow: 0 0 0 3px var(--amber-soft);
+}
+
+.chat-page .chat-source-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 8px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.chat-page .chat-source-kb {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+.chat-page .chat-source-metric {
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+}
+
+.chat-page .chat-source-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chat-page .chat-source-snippet.is-open {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+/* ---------- 提示条 ---------- */
+
+.chat-page .chat-hint.is-warn {
+  border-style: solid;
+  border-color: var(--amber-line);
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+
+/* ---------- 错题提醒 ---------- */
+
+.chat-page .chat-reminder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--amber-line);
+  border-radius: var(--radius);
+  background: var(--amber-soft);
+}
+
+.chat-page .chat-reminder-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--amber-ink);
+}
+
+.chat-page .chat-reminder-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.chat-page .chat-reminder-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--amber-line);
+}
+
+.chat-page .chat-reminder-item:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.chat-page .chat-reminder-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-page .chat-reminder-stem {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.chat-page .chat-reminder-meta {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.chat-page .chat-reminder-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+@media (max-width: 560px) {
+  .chat-page .chat-reminder-item {
+    flex-direction: column;
+  }
+
+  .chat-page .chat-reminder-actions {
+    width: 100%;
+  }
+}
+
+/* ==========================================================================
+   版式：让问答页整体落在视口内
+   页头、范围条、对话区与输入框共用一条竖向节奏，
+   面板占满剩余高度，正文内部滚动，输入框始终可见。
+   ========================================================================== */
+
+/* 问答页自带工作区节奏：顶部少留白，把高度让给对话 */
+.content.content-chat {
+  padding-top: 20px;
+  padding-bottom: 32px;
+}
+
+@media (max-width: 720px) {
+  .content.content-chat {
+    padding-top: 14px;
+    padding-bottom: 28px;
+  }
+}
+
+@media (min-width: 901px) {
+  /* 给内容区一个确定的视口高度：面板才能真的收缩到一屏内 */
+  .content.content-chat {
+    height: calc(100dvh - var(--topbar-h));
+    max-height: calc(100dvh - var(--topbar-h));
+    min-height: 0;
+    padding-top: 18px;
+    padding-bottom: 24px;
+    overflow: hidden;
+  }
+
+  .page.chat-page {
+    flex: 1;
+    min-height: 0;
+    gap: 10px;
+  }
+
+  /* 标题与说明并到一行，页头压缩成一条信息带 */
+  .chat-page .page-head {
+    flex: none;
+    align-items: baseline;
+    gap: 12px;
+    padding: 0 2px 10px;
+  }
+
+  .chat-page .page-head > div:first-child {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+  }
+
+  .chat-page .page-head h1 {
+    font-size: 24px;
+    margin: 0;
+  }
+
+  .chat-page .page-sub {
+    font-size: 13px;
+    line-height: 1.5;
+    max-width: 66ch;
+  }
+
+  .chat-page .chat-shell {
+    flex: 1;
+    min-height: 0;
+    gap: 6px;
+  }
+
+  .chat-page .chat-scope {
+    min-height: 28px;
+    gap: 8px;
+  }
+
+  /* 历史会话条与范围条是同一条工具带，不再单独留白 */
+  .chat-page .chat-sessions {
+    margin-bottom: 0;
+  }
+
+  .chat-page .chat-panel {
+    flex: 1;
+    height: auto;
+    /* 矮窗口也优先保证输入框完整露出，正文区域自行滚动 */
+    min-height: clamp(140px, 30vh, 300px);
+  }
+
+  .chat-page .thread {
+    padding: 10px 0 2px;
+    gap: 16px;
+  }
+
+  .chat-page .composer {
+    margin-bottom: 4px;
+  }
+}

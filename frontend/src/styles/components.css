@@ -5,6 +5,7 @@
 /* ---------- 按钮 ---------- */
 
 .btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -20,15 +21,21 @@
   background: var(--surface-2);
   box-shadow: var(--hi);
   transition: background 160ms var(--ease-soft), border-color 160ms var(--ease-soft),
-    transform 160ms var(--ease), color 160ms var(--ease-soft);
+    transform 160ms var(--ease), color 160ms var(--ease-soft), box-shadow 160ms var(--ease-soft);
 }
 
 .btn:hover {
   background: var(--surface-3);
+  border-color: var(--line-2);
 }
 
 .btn:active {
-  transform: scale(0.98);
+  transform: scale(0.975);
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
 }
 
 .btn:disabled {
@@ -49,6 +56,19 @@
   color: #ffffff;
   font-weight: 640;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  /* 鼠标悬停时只抬 1px，并让影子更实一点——比放大更像真的按得下去 */
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: var(--amber-fill-2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32),
+      0 8px 18px -12px color-mix(in srgb, var(--amber-fill) 75%, transparent);
+  }
 }
 
 .btn-primary:hover {
@@ -172,13 +192,14 @@
   box-shadow: var(--shadow-card);
   overflow: hidden;
   transition: border-color 220ms var(--ease-soft), transform 220ms var(--ease),
-    background 220ms var(--ease-soft);
+    background 220ms var(--ease-soft), box-shadow 220ms var(--ease-soft);
 }
 
 /* 卡片之间的分隔靠底色差与描边，不再叠玻璃与顶光 */
 .card.is-hoverable:hover {
   border-color: var(--line-2);
   transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .card-head {
@@ -246,7 +267,14 @@
   background: var(--surface);
   box-shadow: var(--shadow-card);
   overflow: hidden;
-  animation: rise 480ms var(--ease) both;
+  /* backwards：动画结束后把样式还给普通规则，避免盖住 hover 的位移 */
+  animation: fade-up 480ms var(--ease) backwards;
+  transition: border-color 200ms var(--ease-soft), box-shadow 200ms var(--ease-soft);
+}
+
+.stat-card:hover {
+  border-color: var(--line-2);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .stat-card:nth-child(2) {
@@ -275,12 +303,26 @@
   margin-left: auto;
   width: 28px;
   height: 28px;
-  border-radius: 9px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
   background: var(--surface-2);
   border: 1px solid var(--line);
   color: var(--ink-2);
+  transition: color 180ms var(--ease-soft), background 180ms var(--ease-soft),
+    border-color 180ms var(--ease-soft);
+}
+
+.stat-card:hover .stat-icon {
+  color: var(--amber-ink);
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+}
+
+.stat-card.is-alert:hover .stat-icon {
+  color: var(--rose-ink);
+  background: var(--rose-soft);
+  border-color: color-mix(in srgb, var(--rose) 30%, transparent);
 }
 
 .stat-icon svg {
@@ -472,7 +514,7 @@
   gap: 12px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
-  transition: background 150ms var(--ease-soft);
+  transition: background 150ms var(--ease-soft), box-shadow 150ms var(--ease-soft);
   text-align: left;
   width: 100%;
 }
@@ -482,7 +524,8 @@
 }
 
 .list-item:hover {
-  background: var(--surface);
+  background: var(--surface-2);
+  box-shadow: inset 2px 0 0 var(--amber-line);
 }
 
 .list-item-icon {
@@ -687,7 +730,11 @@
   place-items: center;
   border-radius: var(--radius-lg);
   color: var(--amber);
-  background: var(--amber-soft);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--amber) 12%, transparent),
+    var(--amber-soft)
+  );
   border: 1px solid var(--amber-line);
   margin-bottom: 2px;
 }
@@ -853,7 +900,9 @@
   background: var(--bg-2);
   color: var(--ink);
   font-size: 14px;
-  transition: border-color 160ms, background 160ms, box-shadow 160ms;
+  caret-color: var(--amber);
+  transition: border-color 160ms var(--ease-soft), background 160ms var(--ease-soft),
+    box-shadow 160ms var(--ease-soft);
 }
 
 [data-theme='dark'] .input,
@@ -886,7 +935,7 @@
 .textarea:focus {
   outline: none;
   border-color: var(--amber-line);
-  box-shadow: 0 0 0 3px var(--amber-soft);
+  box-shadow: var(--ring);
 }
 
 .input.mono,
@@ -947,7 +996,12 @@
   height: 17px;
   border-radius: 50%;
   background: var(--ink-3);
+  box-shadow: 0 1px 2px rgba(18, 38, 74, 0.28);
   transition: transform 220ms var(--ease), background 200ms;
+}
+
+.switch:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--line-2) 140%, var(--ink-3));
 }
 
 .switch[data-on='true'] {
@@ -1376,56 +1430,164 @@
   z-index: 120;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   pointer-events: none;
 }
 
 .toast {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 210px;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 220px;
   max-width: 380px;
-  padding: 10px 14px;
+  padding: 11px 12px 13px 12px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--line-2);
   background: var(--bg-2);
   box-shadow: var(--shadow-lg);
   font-size: 13.5px;
+  line-height: 1.55;
   color: var(--ink);
+  overflow: hidden;
+  pointer-events: auto;
   animation: toast-in 260ms var(--ease) both;
 }
 
-.toast svg {
+.toast-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+.toast-icon svg {
   width: 15px;
   height: 15px;
+}
+
+.toast-success .toast-icon {
+  color: var(--teal-ink);
+  background: var(--teal-soft);
+}
+
+.toast-error .toast-icon {
+  color: var(--rose-ink);
+  background: var(--rose-soft);
+}
+
+.toast-info .toast-icon,
+.toast-warn .toast-icon {
+  color: var(--amber-ink);
+  background: var(--amber-soft);
+}
+
+.toast-body {
+  flex: 1;
+  min-width: 0;
+  padding-top: 3px;
+  overflow-wrap: anywhere;
+}
+
+/* 关闭按钮平时收着，悬停或键盘聚焦时显出来 */
+.toast-close {
   flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 140ms, color 140ms, background 140ms;
 }
 
-.toast-success svg {
-  color: var(--teal);
+.toast:hover .toast-close,
+.toast-close:focus-visible {
+  opacity: 1;
 }
 
-.toast-error svg {
-  color: var(--rose);
+.toast-close:hover {
+  color: var(--ink);
+  background: var(--surface-2);
 }
 
-.toast-info svg {
-  color: var(--amber);
+/* 底部一条细进度：提示「还会停留多久」，不抢文字 */
+.toast-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--line-2);
+  transform-origin: left center;
+  animation: toast-progress 4200ms linear forwards;
 }
 
-.toast-warn svg {
-  color: var(--amber);
+.toast-success .toast-progress {
+  background: color-mix(in srgb, var(--teal) 70%, transparent);
+}
+
+.toast-error .toast-progress {
+  background: color-mix(in srgb, var(--rose) 70%, transparent);
+}
+
+.toast-info .toast-progress,
+.toast-warn .toast-progress {
+  background: color-mix(in srgb, var(--amber) 70%, transparent);
+}
+
+.toast.is-leaving {
+  animation: toast-out 180ms var(--ease-soft) forwards;
 }
 
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 12px, 0);
+    transform: translate3d(0, 12px, 0) scale(0.98);
   }
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+@keyframes toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (max-width: 560px) {
+  .toast-viewport {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    align-items: stretch;
+  }
+
+  .toast {
+    min-width: 0;
+    max-width: none;
   }
 }
 
@@ -1818,5 +1980,59 @@ mark {
 
   .list-item-title {
     font-size: 15.5px;
+  }
+}
+
+/* ==========================================================================
+   小屏与反馈：弹窗改成底部抽屉，加载态更明确
+   ========================================================================== */
+
+@media (max-width: 600px) {
+  .modal-backdrop {
+    align-items: end;
+    padding: 0;
+  }
+
+  .modal,
+  .modal-wide {
+    max-width: none;
+    max-height: 92dvh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-bottom: 0;
+    animation: sheet-in 260ms var(--ease) both;
+  }
+
+  .modal-foot {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+
+  @keyframes sheet-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 18px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+/* 加载：转圈外圈压暗一点，在浅色与深色底上都能看清 */
+.spinner {
+  border-color: color-mix(in srgb, var(--line-2) 130%, transparent);
+  border-top-color: var(--amber);
+}
+
+.spinner-box {
+  gap: 12px;
+}
+
+/* 减弱动效时，Toast 的进度条不再走，但保留关闭按钮 */
+@media (prefers-reduced-motion: reduce) {
+  .toast-progress {
+    animation: none;
+    opacity: 0.5;
+    transform: scaleX(0.6);
   }
 }

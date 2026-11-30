@@ -1,0 +1,59 @@
+/* ==========================================================================
+   知识库切换器
+   外壳复用 pages.css 的 .space-switch（含下拉菜单与响应式规则），
+   这里只补两处它没有覆盖的形态：单库的静态展示、无库时的入口。
+   ========================================================================== */
+
+/* 只有一个知识库时不再下拉，但仍保留与切换器一致的高度与内边距 */
+.kb-single-inner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.kb-single-inner .space-switch-name,
+.kb-single-inner .space-switch-kind {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 尚无知识库：整块就是去知识库页的入口 */
+.kb-empty {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--line-2);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  text-decoration: none;
+  transition: color 160ms, border-color 160ms;
+}
+
+.kb-empty:hover {
+  color: var(--ink);
+  border-color: var(--amber-line);
+}
+
+/* 窄屏收成图标，与 .space-switch > summary 的收缩保持一致 */
+@media (max-width: 900px) {
+  .rail .kb-single-inner,
+  .rail .kb-empty {
+    height: 34px;
+    padding: 0 8px;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .rail .kb-single-inner:hover,
+  .rail .kb-empty:hover {
+    background: var(--surface-2);
+  }
+}

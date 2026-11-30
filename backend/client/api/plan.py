@@ -1,37 +1,27 @@
-"""学习计划接口（M7 规划 Agent）。
+"""学习计划接口（单 Agent）。
 
-- `POST /api/plan`：SSE。事件序 notice? → start → thinking/step… → plan → done，
-  异常出口是 no_plan / error；空库不再拦截，只先推一条 notice 再给起步计划。
-  因为一次规划要调 3~5 次模型，够等 1~2 分钟，不适合普通请求。
-- `GET /api/plan`：历史计划（不含正文，带摘要）。
-- `GET /api/plan/{id}`：详情（正文 + 每步过程）。
-- `GET /api/plan/runs/{run_id}`：一次多智能体运行的回放（谁做了什么）。
-- `DELETE /api/plan/{id}`：删除一次规划。
-- `GET /api/plan/meta`：页面提示用的工具清单与边界说明。
+- `POST /api/plan`：SSE，规划 → 取数 → 成文；事件见 `client/services/plan_agent`。
+  生成要调用模型，不适合普通请求，因此单独开流式会话（不经请求级依赖）。
+- `GET /api/plan`：历史计划，可按 kb_id 过滤。
+- `GET /api/plan/meta`：可选知识库、只读工具清单、模型是否已配置。
+- `GET /api/plan/{id}`：详情（正文 + 本次工具过程）。
+- `DELETE /api/plan/{id}`：删除一份计划。
+
+不再有空间/用户上下文，读写只按 kb_id 过滤。
 """
 
 from __future__ import annotations
 
-import re
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shared.domain.models.entities import StudyPlan
-from shared.api.deps import get_current_space
-from shared.domain.models.entities import Space
+from shared.config import settings
+from shared.infrastructure.db.models import KnowledgeBaseORM, StudyPlanORM
 from shared.infrastructure.db.session import get_db
-from shared.repositories.agents import SqlAlchemyAgentRunRepository
-from shared.repositories.sqlalchemy_repo import SqlAlchemyStudyPlanRepository
-from shared.schemas.plan import (
-    AgentRunOut,
-    AgentStepOut,
-    PlanBrief,
-    PlanDetail,
-    PlanIn,
-    PlanMetaOut,
-)
+from shared.repositories import plans as plan_repo
+from shared.schemas.plan import PlanCreateIn, PlanKbOut, PlanMetaOut, PlanOut
 import client.services.plan_agent as plan_agent
 import client.services.plan_tools as plan_tools
 
@@ -39,147 +29,66 @@ router = APIRouter(prefix="/plan", tags=["plan"])
 
 _SSE_HEADERS = {
     "Cache-Control": "no-cache",
+    # 关掉代理/网关的缓冲，否则 delta 会攒成一坨才到前端
     "X-Accel-Buffering": "no",
 }
 
-_HEADING = re.compile(r"^#{1,6}\s*", re.MULTILINE)
-_MARKS = re.compile(r"[*_`>|-]")
 
-
-def _excerpt(markdown: str, limit: int = 110) -> str:
-    """列表页摘要：去掉标题符号与列表符，压成一行。"""
-    text = _HEADING.sub("", markdown or "")
-    text = _MARKS.sub("", text)
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-def _brief(plan: StudyPlan) -> PlanBrief:
-    meta = plan.meta or {}
-    stats = meta.get("stats") or {}
-    return PlanBrief(
+def _out(plan: StudyPlanORM) -> PlanOut:
+    return PlanOut(
         id=plan.id,
-        goal=plan.goal,
-        excerpt=_excerpt(plan.markdown),
-        created_at=plan.created_at.isoformat() if plan.created_at else "",
-        stats={
-            "documents": int(stats.get("documents") or 0),
-            "sessions": int(stats.get("sessions") or 0),
-            "avg_score": float(stats.get("avg_score") or 0.0),
-            "wrong": int(stats.get("wrong") or 0),
-        },
-        steps=len(meta.get("steps") or []),
+        kb_id=plan.kb_id,
+        goal=plan.goal or "",
+        markdown=plan.markdown or "",
+        meta=plan.meta or {},
+        created_at=plan.created_at,
     )
 
 
 @router.post("")
-async def create_plan(
-    payload: PlanIn, space: Space = Depends(get_current_space)
-) -> StreamingResponse:
-    body = payload.model_dump()
-    body["space_id"] = space.id
+async def create_plan(payload: PlanCreateIn) -> StreamingResponse:
+    # db 传 None：由 plan_agent 自建独立会话，并在生成结束时关闭
     return StreamingResponse(
-        plan_agent.sse_plan(body),
+        plan_agent.stream_plan(None, payload.model_dump()),
         media_type="text/event-stream",
         headers=_SSE_HEADERS,
     )
 
 
 @router.get("/meta", response_model=PlanMetaOut)
-def plan_meta() -> PlanMetaOut:
+def plan_meta(db: Session = Depends(get_db)) -> PlanMetaOut:
+    kbs = db.execute(
+        select(KnowledgeBaseORM).order_by(KnowledgeBaseORM.created_at.asc())
+    ).scalars()
     return PlanMetaOut(
-        steps_max=plan_agent.MAX_STEPS,
-        tools=[
-            {"name": name, "label": label}
-            for name, label in plan_tools.TOOL_LABELS.items()
-        ],
-        limits=[
-            "只读数据、只写计划：不改笔记、错题本与题库",
-            "计划里的数字全部来自上面这些查询，不自己推算",
-            "一次生成一份 7 天计划，不做长期规划",
-            "资料与练习都是 0 时不会生成",
-        ],
+        kbs=[PlanKbOut(id=kb.id, name=kb.name) for kb in kbs],
+        tools=list(plan_tools.TOOLS),
+        llm_configured=settings.llm_configured,
     )
 
 
-@router.get("", response_model=list[PlanBrief])
+@router.get("", response_model=list[PlanOut])
 def list_plans(
-    limit: int = 20,
-    space: Space = Depends(get_current_space),
+    kb_id: str | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
-) -> list[PlanBrief]:
+) -> list[PlanOut]:
     return [
-        _brief(plan)
-        for plan in SqlAlchemyStudyPlanRepository(db).list(space.id, limit=limit)
+        _out(plan)
+        for plan in plan_repo.list_plans(db, kb_id=kb_id or None, limit=limit)
     ]
 
 
-@router.get("/runs/{run_id}", response_model=AgentRunOut)
-def get_run(
-    run_id: str,
-    space: Space = Depends(get_current_space),
-    db: Session = Depends(get_db),
-) -> AgentRunOut:
-    """一次运行的全过程：角色、动作、预算用量与审核结论。"""
-    run = SqlAlchemyAgentRunRepository(db).get(run_id, space.id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="运行记录不存在或已删除")
-    return AgentRunOut(
-        id=run.id,
-        kind=run.kind,
-        goal=run.goal,
-        status=run.status,
-        model=run.model,
-        budget_steps=run.budget_steps,
-        steps_count=run.steps_count,
-        llm_calls=run.llm_calls,
-        handoffs=run.handoffs,
-        summary=run.summary,
-        verdict=run.verdict,
-        error=run.error,
-        elapsed_ms=run.elapsed_ms,
-        created_at=run.created_at.isoformat() if run.created_at else "",
-        finished_at=run.finished_at.isoformat() if run.finished_at else None,
-        steps=[
-            AgentStepOut(
-                seq=step.seq,
-                role=step.role,
-                action=step.action,
-                tool=step.tool,
-                args=step.args,
-                ok=step.ok,
-                brief=step.brief,
-                result=step.result,
-                elapsed_ms=step.elapsed_ms,
-            )
-            for step in run.steps
-        ],
-    )
-
-
-@router.get("/{plan_id}", response_model=PlanDetail)
-def get_plan(
-    plan_id: str,
-    space: Space = Depends(get_current_space),
-    db: Session = Depends(get_db),
-) -> PlanDetail:
-    plan = SqlAlchemyStudyPlanRepository(db).get(plan_id, space.id)
+@router.get("/{plan_id}", response_model=PlanOut)
+def get_plan(plan_id: str, db: Session = Depends(get_db)) -> PlanOut:
+    plan = plan_repo.get_plan(db, plan_id)
     if plan is None:
         raise HTTPException(status_code=404, detail="计划不存在或已删除")
-    brief = _brief(plan)
-    return PlanDetail(
-        **brief.model_dump(),
-        markdown=plan.markdown,
-        meta=plan.meta or {},
-    )
+    return _out(plan)
 
 
 @router.delete("/{plan_id}")
-def delete_plan(
-    plan_id: str,
-    space: Space = Depends(get_current_space),
-    db: Session = Depends(get_db),
-) -> dict:
-    if not SqlAlchemyStudyPlanRepository(db).delete(plan_id, space.id):
+def delete_plan(plan_id: str, db: Session = Depends(get_db)) -> dict:
+    if not plan_repo.delete_plan(db, plan_id):
         raise HTTPException(status_code=404, detail="计划不存在或已删除")
     return {"deleted": plan_id}

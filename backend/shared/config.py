@@ -2,6 +2,9 @@
 
 集中管理"易变的外部依赖配置"（模型供应商、数据库、邮件），
 使业务代码不直接读取环境变量，也便于未来切换实现。
+
+v1（PRD_v2）只有单进程、单库：不再有客户端/服务端角色、服务端连接、
+联邦与备份开关；知识库（KB）是索引隔离单位，维度记在每个 KB 上。
 """
 
 from __future__ import annotations
@@ -12,23 +15,20 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# backend/shared.config.py -> app -> backend -> 项目根
+# backend/shared/config.py -> shared -> backend
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ROOT_DIR = BACKEND_DIR.parent
 DATA_DIR = BACKEND_DIR / "data"
 
-# P1 数据分家：客户端与服务端各自一个库文件，互不干扰。
-# 入口在 import shared 之前通过 APP_ROLE 声明角色；显式 DATABASE_URL 永远优先
-# （测试脚本、迁移、自定义部署都走这条覆盖路径）。
-ROLE_DEFAULT_DATABASE_URL = {
-    "client": "sqlite:///./data/client.db",
-    "server": "sqlite:///./data/server.db",
-}
+# 上传原文件与解析出的图片都落在 data 下。模块加载即建好，
+# 避免导入、切分、解析各处重复 mkdir。
+UPLOADS_DIR = DATA_DIR / "uploads"
+IMAGES_DIR = DATA_DIR / "images"
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 
 # 版本号只有这一处。改版本时改这里，健康检查、设置页、OpenAPI 会一起跟上。
 APP_VERSION = "0.2.0"
-
-
 
 
 class Settings(BaseSettings):
@@ -42,41 +42,8 @@ class Settings(BaseSettings):
     app_env: str = "dev"
     log_level: str = "INFO"
 
-    # 运行角色：由入口在 import shared 之前通过 APP_ROLE 环境变量指定
-    # （"client" / "server"）。仅在未显式设置 DATABASE_URL 时决定默认库文件。
-    app_role: str = "default"
-
-    # 服务端地址（客户端专用，可留空）。
-    # 留空 = 纯本地模式：账号在本地注册，所有功能不依赖网络。
-    # 填了 = 联机模式：客户端可以向它申请查询小组公共库、别人的知识库。
-    server_url: str = ""
-    # 探测服务端是否在线用的超时。宁可快速判定离线，也不要让界面卡住。
-    server_status_timeout: float = 2.0
-
-    # ---- 联邦（P3）----
-    # 本节点 id（留空则用 主机名-进程号 自动生成）；同一进程需稳定。
-    fed_node_id: str = ""
-    # 对外提供检索的空间；留空则自动选"有 ready 资料的空间"。
-    fed_serving_space_id: str = ""
-    # server 持住请求等待目标节点领取的时长；超时即返回"来源离线"（C6）。
-    fed_hold_seconds: float = 15.0
-    # 节点在线判定窗口：last_seen 在此秒数内算在线。
-    fed_node_online_seconds: float = 30.0
-    # 每个请求方节点每日联邦配额上限。
-    fed_daily_quota: int = 50
-    # 出站轮询间隔与心跳间隔（秒）。
-    fed_poll_interval: float = 1.0
-    fed_heartbeat_interval: float = 3.0
-
-    # ---- 备份（P4）----
-    # 快照目录；留空则用 backend/data/backups。
-    backup_dir: str = ""
-    # 保留份数，超出清理最旧。
-    backup_keep: int = 7
-    # 异地副本目录（可选）；配置后每次快照额外复制一份过去。
-    backup_offsite_dir: str = ""
-
-    # 关系库：默认 SQLite，未来只需改这一行为 postgresql://...
+    # 关系库：v1 固定一个库文件。默认相对路径由 resolved_database_url
+    # 解析到 backend/ 下，不依赖启动目录；显式 DATABASE_URL 仍然优先。
     database_url: str = "sqlite:///./data/app.db"
 
     # LLM（OpenAI 兼容协议）
@@ -87,12 +54,14 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.3
     llm_timeout: int = 60
 
-    # Embedding
+    # Embedding：只作为「新建 KB 的默认值」。
+    # 真正参与检索的维度是 knowledge_base.dim（由索引重建时的探针向量写回），
+    # 不再用这里的全局值去推断已有索引的维度。
     embedding_provider: str = "local"
-    embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    embedding_model: str = "BAAI/bge-base-zh-v1.5"
     embedding_base_url: str = ""
     embedding_api_key: str = ""
-    embedding_dimension: int = 512
+    embedding_dimension: int = 768
 
     # HuggingFace 下载源。国内直连 huggingface.co 常超时，默认走镜像；
     # 置空则使用 huggingface_hub 自身默认（适合海外或已配代理的环境）。
@@ -113,16 +82,19 @@ class Settings(BaseSettings):
     scheduler_cron_hour: int = 9
     scheduler_cron_minute: int = 0
 
+    # 解析：MinerU 不可用时由 ingest 回退到 builtin（只记 warning，不阻断启动）。
+    mineru_enabled: bool = True
+    mineru_command: str = "mineru"
+    # 留空 = 自动探测 soffice（PPTX → PDF 用）。
+    libreoffice_path: str = ""
+
+    # 错题调度（FSRS）
+    fsrs_enabled: bool = True
+
     @property
     def resolved_database_url(self) -> str:
-        """把 sqlite 相对路径解析到 backend/ 下，避免依赖启动目录。
-
-        未显式设置 DATABASE_URL 时，按入口角色（APP_ROLE）选默认库文件；
-        只要环境里显式给了 DATABASE_URL，就完全尊重它（测试/迁移/自定义）。
-        """
+        """把 sqlite 相对路径解析到 backend/ 下，避免依赖启动目录。"""
         url = self.database_url
-        if "DATABASE_URL" not in os.environ and self.app_role in ROLE_DEFAULT_DATABASE_URL:
-            url = ROLE_DEFAULT_DATABASE_URL[self.app_role]
         if url.startswith("sqlite:///./"):
             rel = url.removeprefix("sqlite:///./")
             return f"sqlite:///{(BACKEND_DIR / rel).as_posix()}"

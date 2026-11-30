@@ -1,22 +1,24 @@
-"""应用工厂：客户端与服务端共用同一套启动流程，只是挂载的路由不同。
+"""应用工厂：单进程、单库。
 
-为什么做成工厂而不是两个各自写一遍：
-- 启动顺序（建表 → 补「未分类」→ 装定时任务）改一次要生效两边；
-- CORS、前缀、根路由这些"两个 App 必须一致"的东西，写在两处迟早会漂。
+A4S v1（PRD_v2）只有一个入口（`app.main`），不再区分客户端/服务端角色，
+也没有空间与「未分类」主题的初始化：启动时建表并保证至少一座知识库即可。
 
-两端的差别只有三处：标题、额外路由、是否装定时任务（只有客户端跑回顾任务）。
+挂载两组路由：
+- `shared.api.router`：所有端点共用的能力（当前只有健康检查）；
+- `client.api.router`：问答、练习、计划等本地功能（P2–P4 重写后逐步挂回）。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from client.api.router import api_router as client_router
+from client.infrastructure import scheduler
 from shared.api.router import api_router as shared_router
-from shared.config import APP_VERSION, DATA_DIR, settings
+from shared.config import APP_VERSION, settings
 from shared.infrastructure.db.session import init_db
 
 CORS_ORIGINS = [
@@ -25,51 +27,19 @@ CORS_ORIGINS = [
 ]
 
 
-def _prepare_data() -> None:
-    """建表 + 给每个空间补齐「未分类」主题。两端都要做，各自对自己的库做。"""
-    (DATA_DIR / "uploads").mkdir(parents=True, exist_ok=True)
-    init_db()
-
-    from shared.infrastructure.db.models import SpaceORM
-    from shared.infrastructure.db.seed import ensure_builtin
-    from shared.infrastructure.db.session import SessionLocal
-
-    with SessionLocal() as db:
-        for (space_id,) in db.query(SpaceORM.id).all():
-            ensure_builtin(db, space_id)
-        db.commit()
-
-
-def build_app(
-    *,
-    title: str,
-    description: str,
-    extra_routers: list[APIRouter] | None = None,
-    # 由入口注入的调度器模块。放在这里而不是在 shared 里 import client，
-    # 是为了让 shared 对两端都零依赖——否则服务端会莫名其妙加载客户端的模块。
-    scheduler_module: object | None = None,
-    on_startup: Callable[[], None] | None = None,
-) -> FastAPI:
-    extra_routers = extra_routers or []
-
+def build_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        _prepare_data()
-        if on_startup is not None:
-            on_startup()
-
-        scheduler = scheduler_module
-        if scheduler is not None:
-            scheduler.start()
+        init_db()  # 建表/迁移 + 空库时自动创建「我的知识库」
+        scheduler.start()  # 未启用时只装载线程，不注册任务
         try:
             yield
         finally:
-            if scheduler is not None:
-                scheduler.shutdown()
+            scheduler.shutdown()
 
     app = FastAPI(
-        title=title,
-        description=description,
+        title="A4S",
+        description="Agent For Students：本地知识库、问答、练习与错题回顾。",
         version=APP_VERSION,
         lifespan=lifespan,
     )
@@ -83,13 +53,12 @@ def build_app(
     )
 
     app.include_router(shared_router, prefix="/api")
-    for router in extra_routers:
-        app.include_router(router, prefix="/api")
+    app.include_router(client_router, prefix="/api")
 
     @app.get("/")
     def root() -> dict:
         return {
-            "name": title,
+            "name": "A4S",
             "version": APP_VERSION,
             "docs": "/docs",
             "health": "/api/health",

@@ -1,312 +1,225 @@
-"""规划 Agent 的五个工具（M7）。
+"""计划助理的只读取数工具（单 Agent）。
 
-设计边界（见 docs/AGENT_DECISION.md §3.6）：
+设计边界
+--------
+- 只有读操作：不改笔记、错题本、题库，写库只发生在 `plan_agent` 汇总成文之后。
+- 所有数字都直接来自仓储/统计，工具不做任何推算，也不改写口径。
+- 每个函数都带 docstring：`plan_prompts` 会把它们拼进提示词，让模型知道
+  有哪些工具、各自返回什么；新增工具时只改这里即可。
 
-- 四个只读、一个写入。唯一写操作是 `save_plan`，不改笔记/错题本/题库。
-- 出题不自己写，只调 `practice_service`——既有校验与重试不能绕过。
-- 所有数字都从仓储/统计里取，工具不做任何推算。
-- 返回值一律截断到 2000 字符：错题原文很容易把上下文撑爆。
-
-工具本身不抛到接口层：失败抛 `ToolError`，由循环翻译成
-`{"ok": false, "error": ...}` 交回模型，这是「失败能自己换一条路」的实现方式。
+统一入口是 `run_tool(db, name, kb_id)`；`kb_id` 为空表示跨全部知识库。
+返回的 datetime 一律转成 ISO 字符串，保证可以直接 json 序列化进 SSE。
 """
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime
 
-from shared.domain.models.entities import (
-    UNCATEGORIZED_ID,
-    UNCATEGORIZED_NAME,
-    QuestionType,
-    StudyPlan,
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from shared.infrastructure.db.models import (
+    ChunkORM,
+    DocumentORM,
+    PracticeSessionORM,
+    WrongAnswerChunkORM,
+    WrongAnswerORM,
 )
-from shared.repositories.sqlalchemy_repo import (
-    SqlAlchemyStudyPlanRepository,
-    SqlAlchemyTopicRepository,
-    SqlAlchemyWrongAnswerRepository,
-)
-from shared.repositories.stats_repo import StatsRepository
-import client.services.practice_service as practice_service
+from shared.repositories import stats_repo, wrong_answers
 
-# 工具返回值上限。单个错题原文、30 道题的快照都可能超过它，
-# 超过之后模型只能看到被截断的 JSON——但结构还在，仍可据此写下一句。
-MAX_RESULT_CHARS = 2000
-MAX_SAMPLE_CHARS = 120
-MAX_PLAN_CHARS = 8000
-MIN_PLAN_CHARS = 200
-
-TOOL_LABELS = {
-    "get_progress": "查看学习进度",
-    "list_weak_points": "分析薄弱知识点",
-    "list_wrong_answers": "翻看错题",
-    "generate_practice": "生成针对性练习",
-    "save_plan": "写下计划",
-}
+MAX_SNIPPET_CHARS = 160
 
 
-class ToolError(ValueError):
-    """工具调用失败。消息会原样交给模型，所以要写成人能读懂的一句话。"""
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _as_int(value: Any, default: int, minimum: int, maximum: int) -> int:
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        number = default
-    return max(minimum, min(maximum, number))
-
-
-def _clip_text(text: str, limit: int = MAX_SAMPLE_CHARS) -> str:
+def _clip(text: str, limit: int = MAX_SNIPPET_CHARS) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _fit(data: dict) -> dict:
-    """把返回结构压到上限以内，但保留字段名。
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment else None
 
-    先裁列表（模型最需要的是「有哪几项」，不是每一项的全部细节），
-    再截字符串，最后兜底。截断只改变信息量，不改变结构——
-    结构一变，模型就会开始瞎猜字段。
+
+def _as_limit(value: int, default: int, maximum: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = default
+    return max(1, min(number, maximum))
+
+
+def tool_stats(db: Session, kb_id: str | None) -> dict:
+    """学习概览：资料数、题目数、错题数、今日到期、片段数，以及各知识库的同一组计数。
+
+    返回结构：
+    {"documents": int, "questions": int, "wrongs": int, "due_today": int,
+     "chunks": int, "kbs": [{"kb_id", "name", "documents", "questions", "wrongs", "due_today"}]}
+
+    口径：资料只算 `ready`；错题只算未手动标记已掌握的。
     """
-    text = json.dumps(data, ensure_ascii=False)
-    if len(text) <= MAX_RESULT_CHARS:
-        return data
-
-    trimmed = dict(data)
-    for key, value in trimmed.items():
-        if isinstance(value, list) and len(value) > 1:
-            trimmed[key] = value[: max(1, len(value) // 2)]
-    if len(json.dumps(trimmed, ensure_ascii=False)) <= MAX_RESULT_CHARS:
-        trimmed["truncated"] = True
-        return trimmed
-
-    for key, value in list(trimmed.items()):
-        if isinstance(value, str) and len(value) > 200:
-            trimmed[key] = value[:200] + "…"
-        elif isinstance(value, list):
-            trimmed[key] = value[:2]
-    trimmed["truncated"] = True
-
-    if len(json.dumps(trimmed, ensure_ascii=False)) > MAX_RESULT_CHARS:
-        return {"truncated": True, "note": "结果过长，已省略明细，请据此判断方向"}
-    return trimmed
+    return {
+        "documents": stats_repo.count_documents(db, kb_id, status="ready"),
+        "questions": stats_repo.count_questions(db, kb_id),
+        "wrongs": stats_repo.count_wrongs(db, kb_id),
+        "due_today": stats_repo.count_due(db, kb_id),
+        "chunks": stats_repo.count_chunks(db, kb_id),
+        "kbs": stats_repo.kb_breakdown(db),
+    }
 
 
-# ---------- 只读工具 ----------
+def tool_recent_documents(
+    db: Session, kb_id: str | None, limit: int = 5
+) -> dict:
+    """最近导入的资料，按创建时间倒序。
 
-
-def get_progress(db, space_id: str) -> dict:
-    """概览统计。数字全部原样取自 StatsRepository，工具不做加减乘除。"""
-    summary = StatsRepository(db, space_id).summary()
-    documents = summary["documents"]
-    practice = summary["practice"]
-    wrong = summary["wrong"]
-    return _fit(
-        {
-            "documents": {
-                "total": documents["total"],
-                "ready": documents["ready"],
-                "processing": documents["processing"],
-                "failed": documents["failed"],
-                "chunks": documents["chunks"],
-                "added_last_7d": documents["added_last_7d"],
-            },
-            "practice": {
-                "sessions": practice["sessions"],
-                "finished": practice["finished"],
-                "avg_score": round(float(practice["avg_score"]), 1),
-                "finished_last_7d": practice["finished_last_7d"],
-            },
-            "wrong": {
-                "total": wrong["total"],
-                "added_last_7d": wrong["added_last_7d"],
-            },
-            "notes": summary["notes"],
-            "as_of": _now_iso(),
-        }
-    )
-
-
-def list_weak_points(db, space_id: str, limit: Any = 5) -> dict:
-    """按主题聚合薄弱点。
-
-    错误率来自 `wrong_summary`（分母是该主题历史作答数），不是拿错题条数直接排——
-    只练过一个主题的人，那个主题必然排第一，这种排序没有信息量。
+    返回结构：
+    {"items": [{"id", "source_name", "source_type", "status", "chunk_count",
+                "created_at"}], "total": int}
     """
-    count = _as_int(limit, 5, 1, 10)
-    summary = practice_service.wrong_summary(db, space_id=space_id)
-    buckets = summary.get("by_topic") or []
-    if not buckets:
-        return {"items": [], "note": "错题本还是空的，没有可分析的薄弱点"}
-
-    topics = {topic.id: topic for topic in SqlAlchemyTopicRepository(db).list(space_id)}
-    samples: dict[str, list[dict]] = {}
-    for item in SqlAlchemyWrongAnswerRepository(db).list(space_id, sort="count", limit=300):
-        key = item.topic_id or UNCATEGORIZED_ID
-        bucket = samples.setdefault(key, [])
-        if len(bucket) < 2:
-            bucket.append(
-                {
-                    "stem": _clip_text(item.question.stem),
-                    "wrong_count": item.wrong_count,
-                    "knowledge_point": item.question.knowledge_point,
-                }
-            )
-
-    items = []
-    for bucket in buckets[:count]:
-        key = bucket["topic_id"]
-        topic = topics.get(key)
-        items.append(
+    rows = stats_repo.recent_documents(db, kb_id, limit=_as_limit(limit, 5, 20))
+    return {
+        "items": [
             {
-                "topic": bucket["name"] if bucket.get("name") else (topic.name if topic else UNCATEGORIZED_NAME),
-                "topic_id": key,
-                "wrong_questions": bucket["question_count"],
-                "wrong_count": bucket["wrong_count"],
-                "answered": bucket["answered"],
-                "error_rate": bucket["error_rate"],
-                "samples": samples.get(key, []),
+                "id": row["id"],
+                "source_name": row["source_name"],
+                "source_type": row["source_type"],
+                "status": row["status"],
+                "chunk_count": row["chunk_count"],
+                "created_at": _iso(row["created_at"]),
             }
+            for row in rows
+        ],
+        "total": len(rows),
+    }
+
+
+def tool_weak_points(db: Session, kb_id: str | None, limit: int = 10) -> dict:
+    """薄弱片段：按 `wrong_answer_chunk` 聚合，找出错得最多的来源片段。
+
+    只统计未手动掌握的错误记录；同一片段下多个错题的 `wrong_count` 求和后排序。
+
+    返回结构：
+    {"items": [{"chunk_id", "document_id", "source_name", "snippet",
+                "wrong_count", "wrong_answers"}], "total": int}
+    """
+    count = _as_limit(limit, 10, 50)
+    total = func.sum(WrongAnswerORM.wrong_count).label("wrong_count")
+    stmt = (
+        select(
+            WrongAnswerChunkORM.chunk_id,
+            func.count(WrongAnswerChunkORM.wrong_answer_id).label("wrong_answers"),
+            total,
         )
-    return _fit({"items": items, "total_weak_topics": len(buckets)})
+        .join(WrongAnswerORM, WrongAnswerORM.id == WrongAnswerChunkORM.wrong_answer_id)
+        .join(ChunkORM, ChunkORM.id == WrongAnswerChunkORM.chunk_id)
+        .where(WrongAnswerORM.manual_mastered == 0)
+        .group_by(WrongAnswerChunkORM.chunk_id)
+        .order_by(total.desc(), func.count(WrongAnswerChunkORM.wrong_answer_id).desc())
+        .limit(count)
+    )
+    if kb_id:
+        stmt = stmt.where(ChunkORM.kb_id == kb_id)
 
-
-def list_wrong_answers(db, space_id: str, limit: Any = 10) -> dict:
-    """待复习错题：题干、你的答案、正确答案、错误次数。"""
-    count = _as_int(limit, 10, 1, 20)
-    rows = SqlAlchemyWrongAnswerRepository(db).list(space_id, sort="count", limit=count)
+    rows = list(db.execute(stmt).all())
     if not rows:
-        return {"items": [], "note": "错题本还是空的"}
+        return {"items": [], "total": 0}
 
-    topics = {topic.id: topic.name for topic in SqlAlchemyTopicRepository(db).list(space_id)}
+    chunk_ids = [row.chunk_id for row in rows]
+    chunks = {
+        chunk.id: chunk
+        for chunk in db.execute(
+            select(ChunkORM).where(ChunkORM.id.in_(chunk_ids))
+        ).scalars()
+    }
+    document_ids = {chunk.document_id for chunk in chunks.values()}
+    documents = {
+        doc.id: doc
+        for doc in db.execute(
+            select(DocumentORM).where(DocumentORM.id.in_(document_ids))
+        ).scalars()
+    }
+
     items = []
     for row in rows:
-        question = row.question
+        chunk = chunks.get(row.chunk_id)
+        if chunk is None:  # 片段已随资料删除，关联行理论上也会消失
+            continue
+        document = documents.get(chunk.document_id)
         items.append(
             {
-                "stem": _clip_text(question.stem, 160),
-                "type": question.type.value,
-                "your_answer": _clip_text(row.last_response or "（未作答）", 60),
-                "correct_answer": _clip_text(question.answer, 60),
-                "wrong_count": row.wrong_count,
-                "knowledge_point": question.knowledge_point,
-                "topic": topics.get(row.topic_id or UNCATEGORIZED_ID, UNCATEGORIZED_NAME),
-                "last_wrong_at": row.last_wrong_at.isoformat() if row.last_wrong_at else None,
+                "chunk_id": chunk.id,
+                "document_id": chunk.document_id,
+                "source_name": document.source_name if document else "",
+                "snippet": _clip(chunk.content),
+                "wrong_count": int(row.wrong_count or 0),
+                "wrong_answers": int(row.wrong_answers or 0),
             }
         )
-    return _fit({"items": items, "total": len(rows)})
+    return {"items": items, "total": len(items)}
 
 
-# ---------- 动作工具 ----------
+def tool_due_wrongs(db: Session, kb_id: str | None, limit: int = 10) -> dict:
+    """今日到期错题：未掌握且 FSRS 到期时间不晚于现在，按到期时间升序。
 
-
-async def generate_practice(
-    db,
-    *,
-    space_id: str,
-    topic_id: str | None = None,
-    counts: dict[str, int] | None = None,
-    difficulty: str = "medium",
-) -> dict:
-    """出一套针对薄弱点的题。
-
-    直接 await `run_generation`，不经过 job 轮询：Agent 这一轮必须拿到题号才能写计划，
-    轮询只会把「一步」拆成两条异步链路。出题失败（材料不够）抛 ToolError，
-    模型据此改走「只给复习建议，不出题」。
+    返回结构：
+    {"items": [{"stem", "wrong_count", "due"}], "total": int}
     """
-    raw_counts = counts or {"single_choice": 3, "multi_choice": 1, "true_false": 2}
-    planned: dict[QuestionType, int] = {}
-    for key, value in raw_counts.items():
-        try:
-            question_type = QuestionType(key)
-        except ValueError:
-            continue
-        planned[question_type] = _as_int(value, 0, 0, 30)
-    if not any(planned.values()):
-        raise ToolError("题型配比无效：可选 single_choice / multi_choice / true_false / short_answer")
-
-    if difficulty not in ("easy", "medium", "hard"):
-        difficulty = "medium"
-
-    try:
-        if topic_id:
-            job = practice_service.start_generation(
-                db,
-                space_id=space_id,
-                counts=planned,
-                topic_ids=[topic_id],
-                difficulty=difficulty,
-            )
-        else:
-            # 没给主题时用最近 30 天的资料：宁可范围宽一点，也不要因为「没指定范围」直接失败
-            job = practice_service.start_generation(
-                db, space_id=space_id, counts=planned, days=30, difficulty=difficulty
-            )
-    except practice_service.PracticeError as exc:
-        raise ToolError(str(exc)) from exc
-
-    await practice_service.run_generation(job["id"])
-    snapshot = practice_service.job_snapshot(job["id"])
-
-    if snapshot["state"] == "failed":
-        raise ToolError(snapshot.get("message") or "出题失败")
-    if not snapshot.get("produced"):
-        raise ToolError("这次没能出题，材料可能不够")
-
-    return _fit(
-        {
-            "session_id": snapshot["session_id"],
-            "produced": snapshot["produced"],
-            "requested": snapshot["requested"],
-            "warnings": snapshot.get("warnings") or [],
-            "note": "题目已存为草稿，用户可以在练习页作答",
-        }
+    rows = wrong_answers.due_queue(
+        db, kb_id=kb_id, limit=_as_limit(limit, 10, 50)
     )
+    return {
+        "items": [
+            {
+                "stem": _clip(row.snapshot_stem),
+                "wrong_count": int(row.wrong_count or 0),
+                "due": _iso(row.fsrs_due_at),
+            }
+            for row in rows
+        ],
+        "total": len(rows),
+    }
 
 
-def save_plan(
-    db, *, space_id: str, markdown: str, goal: str = "", meta: dict | None = None
+def tool_recent_sessions(
+    db: Session, kb_id: str | None, limit: int = 5
 ) -> dict:
-    """落库。整轮唯一写操作，位置显眼、参数唯一，便于审计。"""
-    text = (markdown or "").strip()
-    if len(text) < MIN_PLAN_CHARS:
-        raise ToolError("计划太短了：至少写出一周内每天做什么，不少于 200 字")
-    if len(text) > MAX_PLAN_CHARS:
-        raise ToolError(f"计划过长（{len(text)} 字），请压缩到 {MAX_PLAN_CHARS} 字以内")
+    """最近练习会话，按开始时间倒序。
 
-    plan = StudyPlan(
-        id=_plan_id(),
-        markdown=text,
-        goal=(goal or "")[:200],
-        meta=meta or {},
-        space_id=space_id,
+    返回结构：
+    {"items": [{"date", "mode", "score"}], "total": int}
+    score 是 0~100 的分值；尚未提交的会话为 0。
+    """
+    stmt = select(PracticeSessionORM)
+    if kb_id:
+        stmt = stmt.where(PracticeSessionORM.kb_id == kb_id)
+    stmt = stmt.order_by(PracticeSessionORM.started_at.desc()).limit(
+        _as_limit(limit, 5, 20)
     )
-    saved = SqlAlchemyStudyPlanRepository(db).save(plan)
-    return {"plan_id": saved.id, "chars": len(text)}
+    rows = list(db.execute(stmt).scalars())
+    return {
+        "items": [
+            {
+                "date": _iso(row.started_at),
+                "mode": row.mode,
+                "score": round(float(row.score or 0.0), 1),
+            }
+            for row in rows
+        ],
+        "total": len(rows),
+    }
 
 
-def _plan_id() -> str:
-    import uuid
-
-    return uuid.uuid4().hex[:12]
-
-
-# 名称 → 调用。只读工具全在表里，统一 async 包装，循环里不必判断同步/异步。
-# `save_plan` 不在表里：它要附带过程快照（meta），由循环直接调用，见 plan_agent.py。
 TOOLS = {
-    "get_progress": lambda db, **kw: _sync(get_progress, db, **kw),
-    "list_weak_points": lambda db, **kw: _sync(list_weak_points, db, **kw),
-    "list_wrong_answers": lambda db, **kw: _sync(list_wrong_answers, db, **kw),
-    "generate_practice": lambda db, **kw: generate_practice(db, **kw),
+    "stats": tool_stats,
+    "recent_documents": tool_recent_documents,
+    "weak_points": tool_weak_points,
+    "due_wrongs": tool_due_wrongs,
+    "recent_sessions": tool_recent_sessions,
 }
 
 
-async def _sync(fn, db, **kwargs):
-    return fn(db, **kwargs)
+def run_tool(db: Session, name: str, kb_id: str | None) -> dict:
+    """按名称执行一个只读工具；未知工具抛 ValueError。"""
+    tool = TOOLS.get(name)
+    if tool is None:
+        raise ValueError(f"未知工具：{name}")
+    return tool(db, kb_id)

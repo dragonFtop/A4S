@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+
 from fastapi import APIRouter
 
 from shared.config import APP_VERSION, settings
@@ -19,5 +21,6 @@ def health() -> HealthResponse:
         env=settings.app_env,
         db=ping_db(),
         llm_configured=settings.llm_configured,
-        embedding_provider=settings.embedding_provider,
+        mineru_available=shutil.which(settings.mineru_command) is not None,
+        libreoffice_available=shutil.which(settings.libreoffice_path or "soffice") is not None,
     )

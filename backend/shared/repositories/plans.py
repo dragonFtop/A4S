@@ -1,85 +1,65 @@
-"""学习计划仓储（M7）。
+"""学习计划仓储（study_plan）。
 
-与其它仓储一样，只负责「怎么存」；计划的生成过程在 services/plan_agent.py。
-列表页不读 markdown 全文也能工作，但本地 SQLite 取 20 份几 KB 的正文没有成本，
-所以不做额外的投影——少一层映射就少一处不一致。
+单 Agent 的产物：一行一次规划，`markdown` 是给人看的计划，`meta` 记录本次
+用了哪些工具、时间范围与知识库名。隔离单位是知识库：`kb_id` 为空表示
+这一次规划跨全部知识库，不做额外投影——本地 SQLite 取 20 份正文没有成本。
+
+写函数提交事务；读函数从不提交。
 """
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shared.domain.models.entities import StudyPlan
 from shared.infrastructure.db.models import StudyPlanORM
 
 
-def _to_plan(row: StudyPlanORM) -> StudyPlan:
-    return StudyPlan(
-        id=row.id,
-        markdown=row.markdown or "",
-        goal=row.goal or "",
-        meta=row.meta or {},
-        created_at=row.created_at,
-        user_id=row.user_id,
-        space_id=row.space_id,
+def create_plan(
+    db: Session,
+    *,
+    kb_id: str | None,
+    goal: str,
+    markdown: str,
+    meta: dict | None = None,
+) -> StudyPlanORM:
+    """新建一份计划并提交，返回落库后的行。"""
+    row = StudyPlanORM(
+        id=str(uuid4()),
+        kb_id=kb_id or None,
+        goal=(goal or "")[:500],
+        markdown=markdown or "",
+        meta=dict(meta or {}),
     )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
 
 
-class SqlAlchemyStudyPlanRepository:
-    def __init__(self, db: Session) -> None:
-        self.db = db
+def get_plan(db: Session, plan_id: str) -> StudyPlanORM | None:
+    return db.get(StudyPlanORM, plan_id)
 
-    def save(self, plan: StudyPlan) -> StudyPlan:
-        row = StudyPlanORM(
-            id=plan.id,
-            goal=plan.goal,
-            markdown=plan.markdown,
-            meta=plan.meta,
-            user_id=plan.user_id,
-            space_id=plan.space_id,
-            created_at=plan.created_at,
-        )
-        self.db.add(row)
-        self.db.commit()
-        self.db.refresh(row)
-        return _to_plan(row)
 
-    def list(self, space_id: str, limit: int = 20) -> list[StudyPlan]:
-        rows = (
-            self.db.execute(
-                select(StudyPlanORM)
-                .where(StudyPlanORM.space_id == space_id)
-                .order_by(StudyPlanORM.created_at.desc())
-                .limit(max(1, min(limit, 100)))
-            )
-            .scalars()
-            .all()
-        )
-        return [_to_plan(row) for row in rows]
+def list_plans(
+    db: Session, kb_id: str | None = None, limit: int = 20
+) -> list[StudyPlanORM]:
+    """按创建时间倒序列出计划；`kb_id` 为空时跨全部知识库。"""
+    stmt = select(StudyPlanORM)
+    if kb_id:
+        stmt = stmt.where(StudyPlanORM.kb_id == kb_id)
+    stmt = stmt.order_by(StudyPlanORM.created_at.desc()).limit(
+        max(1, min(limit, 100))
+    )
+    return list(db.execute(stmt).scalars().all())
 
-    def get(self, plan_id: str, space_id: str) -> StudyPlan | None:
-        row = self.db.get(StudyPlanORM, plan_id)
-        if row is None or row.space_id != space_id:
-            return None
-        return _to_plan(row)
 
-    def update_meta(self, plan_id: str, extra: dict, space_id: str) -> None:
-        """补充过程字段（耗时、步数）。
-
-        计划正文落库发生在循环内部，那一刻还不知道总耗时；
-        事后补写比在保存时编一个数更诚实。
-        """
-        row = self.db.get(StudyPlanORM, plan_id)
-        if row is None or row.space_id != space_id:
-            return
-        row.meta = {**(row.meta or {}), **extra}
-        self.db.commit()
-
-    def delete(self, plan_id: str, space_id: str) -> bool:
-        row = self.db.get(StudyPlanORM, plan_id)
-        if row is None or row.space_id != space_id:
-            return False
-        self.db.delete(row)
-        self.db.commit()
-        return True
+def delete_plan(db: Session, plan_id: str) -> bool:
+    row = db.get(StudyPlanORM, plan_id)
+    if row is None:
+        return False
+    db.delete(row)
+    db.commit()
+    return True

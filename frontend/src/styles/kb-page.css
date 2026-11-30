@@ -1,0 +1,263 @@
+/* ==========================================================================
+   知识库管理页（T37）新增样式
+   基础排版、列表与统计行复用 pages.css；这里只补详情卡、结果列表与分块预览。
+   ========================================================================== */
+
+.kb-empty-main {
+  padding: 48px 0;
+}
+
+/* ---------- 详情卡 ---------- */
+
+.kb-detail .card-head h2 {
+  min-width: 0;
+}
+
+.kb-detail-desc {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-3);
+}
+
+.kb-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.kb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.kb-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.kb-detail .notice {
+  margin-top: 14px;
+}
+
+/* ---------- 资料行操作 ---------- */
+
+.kb-row-ops {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.kb-row-ops .row-action {
+  opacity: 0.55;
+}
+
+.kb-row:hover .kb-row-ops .row-action,
+.kb-row-ops .row-action:focus-visible {
+  opacity: 1;
+}
+
+/* ---------- 上传结果 ---------- */
+
+.upload-result {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.upload-result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.upload-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.upload-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.upload-item svg {
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+
+.upload-item-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-item-note {
+  min-width: 0;
+  color: var(--ink-3);
+}
+
+.upload-item.is-ingested svg,
+.upload-item.is-ingested .upload-item-note {
+  color: var(--teal-ink);
+}
+
+.upload-item.is-skipped svg,
+.upload-item.is-skipped .upload-item-note {
+  color: var(--amber-ink);
+}
+
+.upload-item.is-failed svg,
+.upload-item.is-failed .upload-item-note {
+  color: var(--rose-ink);
+}
+
+/* ---------- 新建表单 ---------- */
+
+.kb-create-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+
+@media (max-width: 640px) {
+  .kb-create-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- 分块预览 ---------- */
+
+.chunk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 56vh;
+  overflow: auto;
+}
+
+.chunk-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.chunk-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.chunk-content {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------- 分块里的课件图示 ---------- */
+
+.chunk-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chunk-image {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 6px);
+  overflow: hidden;
+  background: var(--surface-2, #f5f5f4);
+  line-height: 0;
+}
+
+.chunk-image img {
+  display: block;
+  max-width: 180px;
+  max-height: 130px;
+  object-fit: contain;
+}
+
+.chunk-image:hover {
+  border-color: var(--amber-line);
+}
+
+/* ---------- 知识库配置信息（弹窗） ---------- */
+
+.kb-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.kb-config-list {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.kb-config-list > div {
+  display: grid;
+  grid-template-columns: minmax(110px, 150px) minmax(0, 1fr);
+}
+
+.kb-config-list dt {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.kb-config-list dd {
+  margin: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.kb-config-list > div:last-child dt,
+.kb-config-list > div:last-child dd {
+  border-bottom: 0;
+}

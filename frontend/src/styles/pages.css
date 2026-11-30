@@ -216,6 +216,90 @@
   margin-left: auto;
 }
 
+/* ---------- 设置：模型管理 ---------- */
+
+.model-group + .model-group {
+  margin-top: 18px;
+}
+
+.model-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.model-group-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.model-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.model-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.model-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.model-meta {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.model-error {
+  font-size: 12px;
+  color: var(--rose-ink);
+  overflow-wrap: anywhere;
+}
+
+.model-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+@media (max-width: 720px) {
+  .model-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .model-ops {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}
+
 /* ---------- 设置：向量索引状态 ---------- */
 
 .index-status {
@@ -489,6 +573,68 @@
 .composer .input:focus {
   border: 0;
   box-shadow: none;
+}
+
+/* 问答附图：上传按钮 + 已选图片预览 */
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 4px 0;
+}
+
+.composer-image {
+  position: relative;
+  display: block;
+}
+
+.composer-image img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+}
+
+.composer-image button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink-3);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.composer-image-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.composer-image-btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.composer-image-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .composer-send {
@@ -2503,6 +2649,26 @@
 
 .chat-msg.is-user {
   justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.chat-q-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  max-width: 80%;
+}
+
+.chat-q-images img {
+  display: block;
+  max-width: 180px;
+  max-height: 140px;
+  object-fit: cover;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
 }
 
 .chat-msg.is-user .chat-q {
@@ -3211,7 +3377,7 @@
   align-items: center;
   gap: 16px;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
@@ -3277,7 +3443,7 @@
 .ans-card {
   padding: 16px 18px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -3409,7 +3575,7 @@
   gap: 22px;
   padding: 22px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
 }
 
@@ -3530,7 +3696,7 @@
 
 .res-item {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   overflow: hidden;
 }
@@ -3698,7 +3864,7 @@
   gap: 3px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -3723,7 +3889,7 @@
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -3891,6 +4057,11 @@
 
 .wb-item .pq-stem {
   margin: 8px 0 10px;
+}
+
+/* 选择题：选项与下方「你的答案 / 正确答案」拉开一点，避免粘在一起 */
+.wb-item .pq-options + .res-compare {
+  margin-top: 10px;
 }
 
 /* 错题本里「你的答案」永远是错的，标红才有对比意义 */
@@ -4280,7 +4451,7 @@
   gap: 4px;
   padding: 18px 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   text-align: center;
 }
@@ -4989,11 +5160,11 @@
 
 .ov-title {
   font-family: var(--f-serif);
-  font-size: clamp(26px, 3vw, 34px);
+  font-size: clamp(32px, 3.8vw, 44px);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.32;
   letter-spacing: 0.01em;
-  margin: 14px 0 10px;
+  margin: 16px 0 12px;
 }
 
 /* 只高亮一个词：值得看的那一步 */
@@ -5018,7 +5189,7 @@
   padding: 14px 14px 10px 18px;
   text-align: left;
   border: 1px solid var(--line-2);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   transition: border-color 160ms, box-shadow 160ms;
 }
@@ -5320,6 +5491,7 @@
 .figures {
   display: flex;
   align-items: flex-end;
+  justify-content: center;
   flex-wrap: wrap;
   margin: 40px 0 0;
   padding: 22px 0;
@@ -5344,7 +5516,7 @@
   display: flex;
   align-items: baseline;
   gap: 4px;
-  font-size: 22px;
+  font-size: 28px;
   font-weight: 640;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -5353,14 +5525,14 @@
 
 .figure-value i {
   font-style: normal;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 450;
   letter-spacing: 0;
   color: var(--ink-3);
 }
 
 .figure-label {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-3);
 }
 
@@ -5439,7 +5611,7 @@
 
   .ov-ask {
     padding: 12px 12px 8px 14px;
-    border-radius: 14px;
+    border-radius: var(--radius-xl);
   }
 }
 
@@ -5516,5 +5688,245 @@
     grid-template-columns: minmax(0, 1fr) 340px;
   }
 }
+
+/* ==========================================================================
+   交互与视觉细节（本轮升级）
+   只做三件事：统一圆角、补上自然的入场与悬停、把反馈状态说清楚。
+   不改任何业务结构。
+   ========================================================================== */
+
+/* ---------- 01 · 圆角统一：面板类收在 10–12px ---------- */
+
+.ov-ask,
+.res-head {
+  border-radius: var(--radius-xl);
+}
+
+.ans-card,
+.res-item,
+.wb-stat,
+.wb-filters,
+.plan-stat,
+.chat-kb,
+.chat-source,
+.ans-bar {
+  border-radius: var(--radius-lg);
+}
+
+.ans-text,
+.ans-reference,
+.pq-answer,
+.pq-snippet,
+.res-compare,
+.chat-hint,
+.session-item,
+.doc-pick-item,
+.pq-option {
+  border-radius: var(--radius);
+}
+
+/* 面板层次：卡片只加一层贴近的浅影 */
+.ans-card,
+.res-head,
+.wb-stat,
+.wb-filters,
+.plan-stat,
+.settings-nav {
+  box-shadow: var(--shadow-card);
+}
+
+/* ---------- 02 · 入场：列表与卡片轻轻上浮 ---------- */
+
+.figures > .figure,
+.ov-row,
+.kb-row,
+.note-row,
+.wb-item,
+.rv-item,
+.session-item,
+.plan-stat,
+.wb-stat,
+.chat-msg {
+  animation: fade-up 340ms var(--ease) backwards;
+}
+
+/* 只给首屏前几项错峰，长列表不拖慢可读时间 */
+.figures > .figure:nth-child(2),
+.ov-row:nth-child(2),
+.kb-row:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.figures > .figure:nth-child(3),
+.ov-row:nth-child(3),
+.kb-row:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.figures > .figure:nth-child(4),
+.ov-row:nth-child(4),
+.kb-row:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.figures > .figure:nth-child(5),
+.ov-row:nth-child(5),
+.kb-row:nth-child(5) {
+  animation-delay: 160ms;
+}
+
+.kb-row,
+.ov-row,
+.note-row,
+.session-item {
+  transition: background 150ms var(--ease-soft), box-shadow 150ms var(--ease-soft);
+}
+
+/* 悬停：底色抬一档 + 左缘一条极淡的信号线，不改变行高 */
+.kb-row:hover,
+.ov-row:hover,
+.note-row:hover,
+.session-item:hover,
+.list-item:hover {
+  box-shadow: inset 2px 0 0 var(--amber-line);
+}
+
+/* 概览的统计项本身是链接时，整块给一点底色反馈 */
+a.figure {
+  border-radius: var(--radius);
+  transition: background 160ms var(--ease-soft);
+}
+
+a.figure:hover {
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+/* 智能提示：可选中的卡片在悬停时把描边提亮，但不位移 */
+.pack-card:hover,
+.doc-pick-item:hover,
+.opt:hover,
+.npr-chunk:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.pq-option:not([data-static='true']):not([data-tone]):hover {
+  border-color: var(--line-2);
+  background: var(--surface-2);
+}
+
+/* 分段控件：选中态用一层浅影托起，比纯底色更像「正在用这个」 */
+.seg > button[data-active='true'],
+.seg-item.is-active {
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- 03 · 问答：消息、来源、输入框 ---------- */
+
+/* 用户气泡带一点品牌底色，和助手的无底色正文拉开层次 */
+.chat-msg.is-user .chat-q {
+  background: color-mix(in srgb, var(--amber-soft) 45%, var(--surface));
+  border-color: color-mix(in srgb, var(--amber-line) 60%, var(--line-2));
+}
+
+.chat-source {
+  background: var(--surface);
+  transition: border-color 160ms var(--ease-soft), box-shadow 160ms var(--ease-soft);
+}
+
+.chat-source:hover {
+  border-color: var(--line-2);
+}
+
+.composer {
+  transition: border-color var(--duration-fast) var(--ease-soft),
+    box-shadow var(--duration-fast) var(--ease-soft);
+}
+
+.composer:focus-within {
+  box-shadow: var(--ring), var(--shadow-md);
+}
+
+.composer-send {
+  transition: transform 160ms var(--ease), background 160ms var(--ease-soft),
+    box-shadow 160ms var(--ease-soft);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .composer-send:not(:disabled):hover {
+    transform: translateY(-1px) scale(1.03);
+  }
+}
+
+/* 流式输出时，正文末尾跟一个呼吸的蓝光标 */
+.chat-a.is-streaming .md > p:last-child::after,
+.chat-a.is-streaming .md > ul:last-child > li:last-child::after,
+.chat-a.is-streaming .md > ol:last-child > li:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 1.02em;
+  margin-left: 3px;
+  vertical-align: -0.16em;
+  border-radius: 2px;
+  background: var(--amber);
+  animation: caret-blink 1.05s steps(1, end) infinite;
+}
+
+/* 等待检索时，文字用轻微的呼吸感，避免像卡住 */
+.chat-waiting {
+  animation: fade-in 240ms var(--ease-soft) backwards;
+}
+
+/* 输入区在窄屏留足呼吸 */
+@media (max-width: 720px) {
+  .chat-msg.is-user .chat-q,
+  .chat-q-images {
+    max-width: 88%;
+  }
+
+  .composer {
+    padding: 8px 8px 8px 12px;
+  }
+}
+
+/* ---------- 04 · 成绩与练习：稳定不跳的反馈 ---------- */
+
+.res-item {
+  transition: border-color 160ms var(--ease-soft), box-shadow 160ms var(--ease-soft);
+}
+
+.res-item:hover {
+  border-color: var(--line-2);
+}
+
+.res-item-head {
+  transition: background 150ms var(--ease-soft);
+}
+
+.ans-card {
+  transition: border-color 180ms var(--ease-soft), box-shadow 180ms var(--ease-soft);
+}
+
+.ans-card:hover {
+  border-color: var(--line-2);
+}
+
+/* ---------- 05 · 减弱动效：关掉新增的入场与悬停位移 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .figures > .figure,
+  .ov-row,
+  .kb-row,
+  .note-row,
+  .wb-item,
+  .rv-item,
+  .session-item,
+  .plan-stat,
+  .wb-stat,
+  .chat-msg {
+    animation: none;
+  }
+}
+
 
 

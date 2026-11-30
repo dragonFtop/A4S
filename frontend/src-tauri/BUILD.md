@@ -22,9 +22,9 @@
    ```
 4. （可选，推荐）用应用图标生成完整尺寸图标集：
    ```powershell
-   npx tauri icon logo/A4s.png
+   npx tauri icon logo/logo.png
    ```
-   当前 `icons/icon.png` 为占位（由 `logo/A4s.png` 复制）。
+   当前 `icons/icon.png` 为占位（由 `logo/logo.png` 复制）。
 
 ## 开发
 

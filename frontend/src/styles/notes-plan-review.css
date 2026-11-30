@@ -1,0 +1,263 @@
+/* 笔记 / 计划 / 回顾：本次改造新增的局部样式。
+   既有 pages.css 的 .note-* / .plan-* / .rv-* 继续复用，这里只补缺口。 */
+
+/* ---------- 起草向导：资料与片段 ---------- */
+
+.npr-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.npr-doc-row .select {
+  min-width: 240px;
+  flex: 1;
+  max-width: 420px;
+}
+
+.npr-doc-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.npr-count {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.npr-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-3);
+}
+
+.npr-chunks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.npr-chunk {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--duration-fast), background var(--duration-fast);
+}
+
+.npr-chunk:hover {
+  border-color: var(--line-2);
+}
+
+.npr-chunk[data-active='true'] {
+  border-color: var(--amber-line);
+  background: var(--amber-soft);
+}
+
+.npr-chunk[data-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.npr-chunk input {
+  flex: none;
+  margin-top: 3px;
+  accent-color: var(--amber-ink);
+}
+
+.npr-chunk-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.npr-chunk-text {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.npr-chunk[data-active='true'] .npr-chunk-text {
+  color: var(--ink);
+}
+
+.npr-chunk-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.npr-wizard-foot {
+  margin-top: 12px;
+}
+
+/* ---------- 笔记编辑页：来源列表 ---------- */
+
+.npr-sources {
+  overflow: hidden;
+}
+
+.npr-source-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.npr-source-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.npr-source-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 18px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+
+.npr-source-row:hover {
+  background: var(--surface-2);
+}
+
+.npr-source-index {
+  flex: none;
+  font-size: 12px;
+  color: var(--amber-ink);
+}
+
+.npr-source-text {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.npr-snippet {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------- 计划页：单 Agent 过程 ---------- */
+
+.npr-horizon {
+  flex: none;
+  width: auto;
+  height: 38px;
+  min-width: 96px;
+}
+
+.npr-step-status {
+  margin-left: auto;
+  font-size: 11.5px;
+  flex: none;
+}
+
+.plan-tool-result {
+  margin-top: 5px;
+}
+
+.plan-tool-result summary {
+  font-size: 12px;
+  color: var(--teal-ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.plan-tool-result pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.npr-inline-link {
+  margin-left: 6px;
+  color: var(--amber-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ---------- 回顾页：指标 ---------- */
+
+.npr-metrics {
+  padding: 0 22px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.npr-metrics h3 {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+}
+
+.npr-metrics .mini-list {
+  margin: 0 -18px;
+}
+
+.npr-settings-link {
+  margin-top: 10px;
+  align-self: flex-start;
+}
+
+@media (max-width: 780px) {
+  .npr-doc-row .select {
+    min-width: 0;
+    max-width: none;
+  }
+
+  .npr-source-row {
+    padding: 10px 14px;
+  }
+
+  .npr-metrics {
+    padding: 0 14px 16px;
+  }
+}

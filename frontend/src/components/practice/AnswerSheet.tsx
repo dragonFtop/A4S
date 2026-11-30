@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Send, Timer } from 'lucide-react'
+import { CheckCircle2, Send, Timer, Trash2 } from 'lucide-react'
 import Button from '../ui/Button'
 import Modal from '../ui/Modal'
 import { useToast } from '../ui/Toast'
 import {
+  deletePracticeSession,
   savePracticeAnswer,
   submitPractice,
-  type AnswerInput,
   type PracticeQuestion,
   type PracticeSession,
+  type SubmitResult,
 } from '../../api/client'
 import QuestionBody from './QuestionBody'
-import { errText, pad2, typeLabel } from './shared'
+import { errText, pad2, typeLabel, type SelfGrade } from './shared'
 
 interface Props {
   session: PracticeSession
-  onSubmitted: (session: PracticeSession) => void
+  onSubmitted: (result: SubmitResult) => void
   onExit: () => void
+  onDeleted: () => void
+}
+
+interface PendingSave {
+  question_id: string
+  user_answer: string
+  self_grade?: SelfGrade
 }
 
 const SAVE_DELAY = 600
@@ -24,48 +32,44 @@ const SAVE_DELAY = 600
 /**
  * 答题卡。
  *
- * 两个决定值得说明：
- * 1. 每次点选都落库（600ms 防抖）。断点续答只能靠持久化，不能靠内存或 localStorage——
- *    换个浏览器、换台设备就该能接着答。
- * 2. 简答必须自评才算已答。没有自评就没有判分依据，宁可提示「没答完」，
- *    也不替用户猜一个「掌握」。
+ * 每次点选都落库（600ms 防抖），断点续答只靠服务端持久化；
+ * 简答必须选自评，否则提交后是「待自评」，不会替用户猜对错。
  */
-export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
+export default function AnswerSheet({ session, onSubmitted, onExit, onDeleted }: Props) {
   const toast = useToast()
   const [values, setValues] = useState<Record<string, string>>({})
-  const [grades, setGrades] = useState<Record<string, 'mastered' | 'unsure'>>({})
+  const [grades, setGrades] = useState<Record<string, SelfGrade>>({})
   const [submitting, setSubmitting] = useState(false)
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [confirmSubmit, setConfirmSubmit] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [savedAt, setSavedAt] = useState<number | null>(null)
 
-  // 事件处理里读 state 会拿到同一个 tick 的旧值，写入对与发送队列都以 ref 为准
+  // 事件处理里读 state 会拿到同一 tick 的旧值，写入与发送队列都以 ref 为准
   const valuesRef = useRef<Record<string, string>>({})
-  const gradesRef = useRef<Record<string, 'mastered' | 'unsure'>>({})
-  const queue = useRef(new Map<string, AnswerInput>())
+  const gradesRef = useRef<Record<string, SelfGrade>>({})
+  const queue = useRef(new Map<string, PendingSave>())
   const timer = useRef<number | null>(null)
-  const firstTouch = useRef<Record<string, number>>({})
 
-  // 回填：后端存的是归一化后的答案，简答的自评只能由 is_correct 反推
+  // 回填：服务端存的是用户原文与自评结果，直接还原
   useEffect(() => {
     const nextValues: Record<string, string> = {}
-    const nextGrades: Record<string, 'mastered' | 'unsure'> = {}
+    const nextGrades: Record<string, SelfGrade> = {}
     const questionMap = new Map(session.questions.map((question) => [question.id, question]))
     session.answers.forEach((answer) => {
-      nextValues[answer.question_id] = answer.response
-      if (questionMap.get(answer.question_id)?.type === 'short_answer') {
-        nextGrades[answer.question_id] = answer.is_correct ? 'mastered' : 'unsure'
+      nextValues[answer.question_id] = answer.user_answer
+      const grade = answer.self_grade
+      if (questionMap.get(answer.question_id)?.type === 'short' && grade) {
+        nextGrades[answer.question_id] = grade
       }
     })
     valuesRef.current = nextValues
     gradesRef.current = nextGrades
     setValues(nextValues)
     setGrades(nextGrades)
-  }, [session.id, session.answers, session.questions])
-
-  const spent = (questionId: string): number => {
-    const started = firstTouch.current[questionId]
-    return started ? (Date.now() - started) / 1000 : 0
-  }
+    // 只在换会话时回填，避免刷新答案时覆盖正在输入的内容
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.id])
 
   const flush = useCallback(async () => {
     if (timer.current) {
@@ -97,13 +101,7 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
     }
   }, [session.id])
 
-  const setAnswer = (
-    question: PracticeQuestion,
-    value: string,
-    nextGrade?: 'mastered' | 'unsure'
-  ) => {
-    if (!firstTouch.current[question.id]) firstTouch.current[question.id] = Date.now()
-
+  const setAnswer = (question: PracticeQuestion, value: string, nextGrade?: SelfGrade) => {
     const nextValues = { ...valuesRef.current, [question.id]: value }
     valuesRef.current = nextValues
     setValues(nextValues)
@@ -117,9 +115,8 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
 
     queue.current.set(question.id, {
       question_id: question.id,
-      response: value,
-      duration_seconds: Math.round(spent(question.id)),
-      self_grade: nextGrades[question.id] ?? null,
+      user_answer: value,
+      self_grade: nextGrades[question.id],
     })
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
@@ -128,16 +125,15 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
   }
 
   const isAnswered = (question: PracticeQuestion): boolean => {
-    if (question.type === 'short_answer') return Boolean(grades[question.id])
-    return (values[question.id] ?? '').trim() !== ''
+    const text = (values[question.id] ?? '').trim()
+    if (!text) return false
+    if (question.type === 'short') return Boolean(grades[question.id])
+    return true
   }
-
-  const gradeOf = (questionId: string): 'mastered' | 'unsure' | null =>
-    gradesRef.current[questionId] ?? null
 
   const answeredCount = useMemo(
     () => session.questions.filter(isAnswered).length,
-    // isAnswered 依赖 values/grades，两个 state 变化时必须重算
+    // isAnswered 依赖 values/grades，两者变化时必须重算
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [session.questions, values, grades]
   )
@@ -147,14 +143,14 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
 
   const doSubmit = async () => {
     setSubmitting(true)
-    setConfirmOpen(false)
+    setConfirmSubmit(false)
     try {
       await flush()
-      const payload: AnswerInput[] = session.questions.filter(isAnswered).map((question) => ({
+      const payload = session.questions.map((question) => ({
         question_id: question.id,
-        response: valuesRef.current[question.id] ?? '',
-        self_grade: gradeOf(question.id),
-        duration_seconds: Math.round(spent(question.id)),
+        user_answer: valuesRef.current[question.id] ?? '',
+        self_grade:
+          question.type === 'short' ? gradesRef.current[question.id] ?? undefined : undefined,
       }))
       const done = await submitPractice(session.id, payload)
       onSubmitted(done)
@@ -162,6 +158,20 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
       toast.error(errText(error))
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const doDelete = async () => {
+    setDeleting(true)
+    try {
+      await deletePracticeSession(session.id)
+      setConfirmDelete(false)
+      toast.success('已删除这场练习')
+      onDeleted()
+    } catch (error) {
+      toast.error(errText(error))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -183,7 +193,7 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
               </>
             ) : (
               <>
-                <Timer size={11} /> 答过的题随时保存
+                <Timer size={11} /> 共 {total} 题，答过的随时保存
               </>
             )}
           </span>
@@ -194,10 +204,18 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
           </Button>
           <Button
             size="sm"
+            variant="ghost"
+            icon={<Trash2 size={13} />}
+            onClick={() => setConfirmDelete(true)}
+          >
+            删除
+          </Button>
+          <Button
+            size="sm"
             variant="primary"
             icon={<Send size={13} />}
             loading={submitting}
-            onClick={() => (missing > 0 ? setConfirmOpen(true) : void doSubmit())}
+            onClick={() => (missing > 0 ? setConfirmSubmit(true) : void doSubmit())}
           >
             提交判分
           </Button>
@@ -210,10 +228,8 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
             <div className="pq-head">
               <span className="pq-idx">{pad2(index + 1)}</span>
               <span className="tag">{typeLabel(question.type)}</span>
-              {question.knowledge_point && <span className="pq-kp">{question.knowledge_point}</span>}
               {isAnswered(question) && <span className="ans-done">已答</span>}
             </div>
-            <p className="pq-stem">{question.stem}</p>
             <QuestionBody
               question={question}
               mode="answer"
@@ -229,17 +245,34 @@ export default function AnswerSheet({ session, onSubmitted, onExit }: Props) {
       </div>
 
       <Modal
-        open={confirmOpen}
-        title={`还有 ${missing} 题没有作答`}
-        description="未作答的题按 0 分计，但不会进入错题本——没做过不等于做错。确定现在提交吗？"
-        onClose={() => setConfirmOpen(false)}
+        open={confirmSubmit}
+        title={`还有 ${missing} 题没有答完`}
+        description="未作答的题按 0 分计，但不会进入错题本；简答没选自评会记为「待自评」。确定现在提交吗？"
+        onClose={() => setConfirmSubmit(false)}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
+            <Button variant="ghost" onClick={() => setConfirmSubmit(false)}>
               回去补答
             </Button>
             <Button variant="primary" onClick={() => void doSubmit()} loading={submitting}>
               仍然提交
+            </Button>
+          </>
+        }
+      />
+
+      <Modal
+        open={confirmDelete}
+        title="删除这场练习？"
+        description="已保存的作答会一并删除，且无法恢复。"
+        onClose={() => setConfirmDelete(false)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+              取消
+            </Button>
+            <Button variant="danger" onClick={() => void doDelete()} loading={deleting}>
+              删除
             </Button>
           </>
         }

@@ -1,0 +1,198 @@
+/* 练习页补充样式：只放 pages.css 里没有的新结构，不改既有共享样式。 */
+
+/* ---------- 选项里的原生单选 / 复选标记 ---------- */
+
+.pq-option input[type='radio'],
+.pq-option input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--amber);
+  cursor: inherit;
+}
+
+.pq-option[data-static='true'] input {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.pq-option-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- 简答自评（三档） ---------- */
+
+.pr-self {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pr-self-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pr-self-btns button {
+  padding: 4px 13px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 160ms, border-color 160ms, color 160ms;
+}
+
+.pr-self-btns button:hover {
+  border-color: var(--line-2);
+  color: var(--ink);
+}
+
+.pr-self-btns button[data-on='true'][data-grade='correct'] {
+  border-color: rgba(95, 230, 205, 0.42);
+  background: var(--teal-soft);
+  color: var(--teal-ink);
+}
+
+.pr-self-btns button[data-on='true'][data-grade='partial'] {
+  border-color: var(--amber-line);
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+
+.pr-self-btns button[data-on='true'][data-grade='wrong'] {
+  border-color: rgba(255, 128, 144, 0.42);
+  background: var(--rose-soft);
+  color: var(--rose-ink);
+}
+
+.pr-self-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---------- 出题进度 ---------- */
+
+.pr-gen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.pr-gen-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.pr-gen-head svg {
+  color: var(--amber);
+}
+
+.pr-gen-num {
+  margin-left: auto;
+  font-family: var(--f-mono);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.pr-gen .ans-track {
+  max-width: none;
+}
+
+.pr-gen-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---------- 表单补充 ---------- */
+
+.pr-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pr-days {
+  width: 88px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.pr-days:focus {
+  outline: none;
+  border-color: var(--amber-line);
+  box-shadow: 0 0 0 3px var(--amber-soft);
+}
+
+/* ---------- 未完成练习：行内删除 ---------- */
+
+.pr-history-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
+}
+
+.pr-history-row .session-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.pr-history-del {
+  flex: none;
+  opacity: 0.55;
+}
+
+.pr-history-del:hover {
+  opacity: 1;
+  color: var(--rose);
+}
+
+/* ---------- 成绩：待自评与依据提示 ---------- */
+
+.res-item[data-state='pending'] {
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.res-item[data-state='pending'] .res-state {
+  color: var(--amber-ink);
+  background: var(--amber-soft);
+}
+
+.pr-src-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.pr-preview-src {
+  margin-left: auto;
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}

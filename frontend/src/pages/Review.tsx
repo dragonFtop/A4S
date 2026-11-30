@@ -5,10 +5,8 @@ import {
   ChevronRight,
   FileText,
   Mail,
-  RefreshCw,
   Send,
   Sparkles,
-  Timer,
   Trash2,
   TriangleAlert,
 } from 'lucide-react'
@@ -17,51 +15,41 @@ import Empty from '../components/ui/Feedback'
 import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import MarkdownView from '../components/notes/MarkdownView'
+import { useKB } from '../context/KBContext'
 import {
-  createReviewReport,
-  deleteReviewReport,
-  getReviewReport,
-  getSchedule,
-  getPushState,
-  getSettings,
-  listReviewReports,
-  pushReviewReport,
-  runScheduleNow,
-  type PushStatus,
-  type ReportBrief,
-  type ReportDetail,
-  type ReportWindow,
-  type ScheduleState,
+  createReview,
+  deleteReview,
+  listReviews,
+  pushReview,
+  type ReviewReport,
 } from '../api/client'
+import '../styles/notes-plan-review.css'
 
-const WINDOWS: Array<{ value: ReportWindow; label: string }> = [
-  { value: 7, label: '近 7 天' },
-  { value: 14, label: '近 14 天' },
-  { value: 30, label: '近 30 天' },
-]
+type WindowDays = 7 | 14 | 30
 
-const WEEKDAYS: Record<string, string> = {
-  mon: '周一',
-  tue: '周二',
-  wed: '周三',
-  thu: '周四',
-  fri: '周五',
-  sat: '周六',
-  sun: '周日',
-}
+const WINDOWS: WindowDays[] = [7, 14, 30]
 
-const PUSH_LABEL: Record<PushStatus, string> = {
+const PUSH_LABEL: Record<string, string> = {
   sent: '已推送',
   failed: '推送失败',
   pending: '待推送',
   skipped: '未推送',
-  none: '—',
+  none: '未推送',
 }
 
-const SOURCE_LABEL: Record<string, string> = {
-  llm: '模型分析',
-  rule: '规则分析',
-  empty: '数据不足',
+const METRIC_LABEL: Record<string, string> = {
+  documents: '资料',
+  chunks: '片段',
+  questions: '题目',
+  sessions: '练习套数',
+  answered: '已作答',
+  accuracy: '正确率',
+  wrong: '新增错题',
+  due: '待复习',
+  reviewed: '复习次数',
+  notes: '笔记',
+  plans: '计划',
+  days: '天数',
 }
 
 function fmtDay(iso: string): string {
@@ -74,83 +62,100 @@ function fmtClock(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso.slice(0, 16).replace('T', ' ')
   return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(
-    date.getMinutes()
+    date.getMinutes(),
   ).padStart(2, '0')}`
 }
 
-/** 回顾页：生成、查看、推送报告（FR-07 / FR-08）。 */
+function metricText(value: unknown): string {
+  if (value === null || value === undefined) return '—'
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value)
+}
+
+function metricsOf(metrics: Record<string, unknown>): Array<{ key: string; label: string; value: string }> {
+  return Object.entries(metrics).map(([key, value]) => ({
+    key,
+    label: METRIC_LABEL[key] ?? key,
+    value: metricText(value),
+  }))
+}
+
+/** 回顾页：按当前知识库生成、查看、推送报告。 */
 export default function Review() {
+  const { current, ready } = useKB()
   const toast = useToast()
-  const [reports, setReports] = useState<ReportBrief[]>([])
+  const kbId = current?.id
+
+  const [reports, setReports] = useState<ReviewReport[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [detail, setDetail] = useState<ReportDetail | null>(null)
-  const [windowDays, setWindowDays] = useState<ReportWindow>(7)
-  const [notify, setNotify] = useState(false)
+  const [windowDays, setWindowDays] = useState<WindowDays>(7)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [generating, setGenerating] = useState(false)
-  const [busy, setBusy] = useState<'push' | 'delete' | 'run' | null>(null)
-  const [schedule, setSchedule] = useState<ScheduleState | null>(null)
-  const [smtpReady, setSmtpReady] = useState(false)
-  const [pushState, setPushState] = useState<{ status: PushStatus; detail: string }>({
-    status: 'none',
-    detail: '',
-  })
+  const [busy, setBusy] = useState<'push' | 'delete' | null>(null)
   const [confirmId, setConfirmId] = useState<string | null>(null)
-
-  const load = useCallback(async () => {
-    try {
-      const [list, state] = await Promise.all([listReviewReports(), getPushState()])
-      setReports(list)
-      setPushState({ status: state.status, detail: state.detail })
-      setActiveId((current) => current ?? list[0]?.id ?? null)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '加载失败')
-    } finally {
-      setLoading(false)
-    }
-  }, [toast])
+  const [pushNote, setPushNote] = useState<{ ok: boolean; message: string } | null>(null)
+  const [tick, setTick] = useState(0)
 
   useEffect(() => {
-    void load()
-    getSchedule().then(setSchedule).catch(() => setSchedule(null))
-    // 没配 SMTP 时「同时发送」禁用，否则用户点完只会拿到一条失败提示
-    getSettings()
-      .then((s) => setSmtpReady(s.smtp.configured))
-      .catch(() => setSmtpReady(false))
-  }, [load])
-
-  useEffect(() => {
-    if (!activeId) {
-      setDetail(null)
-      return
-    }
-    let cancelled = false
-    getReviewReport(activeId)
-      .then((data) => {
-        if (!cancelled) setDetail(data)
+    if (!ready) return
+    let alive = true
+    setLoading(true)
+    setError('')
+    listReviews(kbId, 20)
+      .then((list) => {
+        if (!alive) return
+        setReports(list)
+        setActiveId((prev) =>
+          prev && list.some((item) => item.id === prev) ? prev : list[0]?.id ?? null,
+        )
       })
-      .catch(() => {
-        if (!cancelled) setDetail(null)
+      .catch((e: Error) => {
+        if (alive) setError(e.message)
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
       })
     return () => {
-      cancelled = true
+      alive = false
     }
-  }, [activeId])
+  }, [ready, kbId, tick])
+
+  const reload = useCallback(async () => {
+    try {
+      const list = await listReviews(kbId, 20)
+      setReports(list)
+      setActiveId((prev) =>
+        prev && list.some((item) => item.id === prev) ? prev : list[0]?.id ?? null,
+      )
+      setError('')
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [kbId])
+
+  const detail = useMemo(
+    () => reports.find((item) => item.id === activeId) ?? null,
+    [reports, activeId],
+  )
+
+  const metrics = useMemo(() => (detail ? metricsOf(detail.metrics) : []), [detail])
 
   const generate = async () => {
     setGenerating(true)
+    setPushNote(null)
     try {
-      const created = await createReviewReport({ window_days: windowDays, notify })
+      const created = await createReview({
+        kb_id: kbId,
+        window_days: windowDays,
+        trigger: 'manual',
+      })
       toast.success(`已生成最近 ${windowDays} 天的回顾`)
-      if (notify && created.push_status === 'failed') {
-        toast.error(`生成成功，但推送失败：${created.push_detail}`)
-      }
-      await load()
+      await reload()
       setActiveId(created.id)
-      setDetail(created)
-      getSchedule().then(setSchedule).catch(() => undefined)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '生成失败')
+    } catch (e) {
+      toast.error((e as Error).message)
     } finally {
       setGenerating(false)
     }
@@ -158,17 +163,22 @@ export default function Review() {
 
   const push = async (id: string) => {
     setBusy('push')
+    setPushNote(null)
     try {
-      const result = await pushReviewReport(id)
+      const result = await pushReview(id)
+      setPushNote({ ok: result.ok, message: result.message })
       if (result.ok) {
-        toast.success(result.detail)
+        toast.success(result.message || '已推送')
       } else {
-        toast.error(`推送失败：${result.detail}`)
+        toast.error(result.message || '推送失败')
       }
-      setDetail(result.report)
-      await load()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '推送失败')
+      setReports((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, push_status: result.push_status } : item,
+        ),
+      )
+    } catch (e) {
+      toast.error((e as Error).message)
     } finally {
       setBusy(null)
     }
@@ -177,85 +187,49 @@ export default function Review() {
   const remove = async (id: string) => {
     setBusy('delete')
     try {
-      await deleteReviewReport(id)
+      await deleteReview(id)
       setConfirmId(null)
       if (activeId === id) {
         setActiveId(null)
-        setDetail(null)
+        setPushNote(null)
       }
-      await load()
+      await reload()
       toast.success('已删除')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '删除失败')
+    } catch (e) {
+      toast.error((e as Error).message)
     } finally {
       setBusy(null)
     }
   }
-
-  const runNow = async () => {
-    setBusy('run')
-    try {
-      const result = await runScheduleNow()
-      toast.success(result.message)
-      await load()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '执行失败')
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const scheduleText = schedule
-    ? `每${WEEKDAYS[schedule.cron.day_of_week] ?? schedule.cron.day_of_week} ${String(
-        schedule.cron.hour
-      ).padStart(2, '0')}:${String(schedule.cron.minute).padStart(2, '0')}`
-    : '—'
-
-  const nextRun = useMemo(() => {
-    if (!schedule?.next_run) return ''
-    return fmtClock(schedule.next_run)
-  }, [schedule])
 
   return (
     <section className="page">
       <header className="page-head">
         <div>
           <h1>回顾</h1>
+          <p className="page-sub">
+            {current ? `当前知识库：${current.name}。` : '未选择知识库，将汇总全部资料。'}
+          </p>
         </div>
         <div className="page-actions rv-actions">
           <div className="rv-window">
-            {WINDOWS.map((item) => (
+            {WINDOWS.map((days) => (
               <button
-                key={item.value}
+                key={days}
                 className="chip"
-                data-on={windowDays === item.value}
-                onClick={() => setWindowDays(item.value)}
+                data-on={windowDays === days}
                 disabled={generating}
+                onClick={() => setWindowDays(days)}
               >
-                {item.label}
+                近 {days} 天
               </button>
             ))}
           </div>
-          <label
-            className="rv-notify"
-            data-off={!smtpReady}
-            title={
-              smtpReady ? '生成后立刻发到设置里的收件邮箱' : '还没有配置 SMTP，先去设置页填写'
-            }
-          >
-            <input
-              type="checkbox"
-              checked={notify && smtpReady}
-              onChange={(e) => setNotify(e.target.checked)}
-              disabled={generating || !smtpReady}
-            />
-            同时发送
-          </label>
           <Button
             variant="primary"
             icon={<Sparkles size={14} />}
             loading={generating}
-            onClick={() => void generate()}
+            onClick={generate}
           >
             {generating ? '正在生成…' : '生成回顾'}
           </Button>
@@ -269,12 +243,10 @@ export default function Review() {
         </div>
       )}
 
-      {pushState.status === 'failed' && (
-        <div className="notice rv-alert">
+      {error && (
+        <div className="notice notice-warn">
           <TriangleAlert />
-          <span>
-            上次推送失败：{pushState.detail || '原因未记录'}。报告已经保存在本地，可以重新推送。
-          </span>
+          <span>无法加载回顾：{error}</span>
         </div>
       )}
 
@@ -293,7 +265,7 @@ export default function Review() {
               title="还没有生成过回顾"
               description="导入资料并做几套练习后，报告会更有参考价值。"
             >
-              <Button size="sm" onClick={() => void generate()} loading={generating}>
+              <Button size="sm" onClick={generate} loading={generating}>
                 试生成一份
               </Button>
             </Empty>
@@ -304,21 +276,14 @@ export default function Review() {
                   key={item.id}
                   className="rv-item"
                   data-on={item.id === activeId}
-                  onClick={() => setActiveId(item.id)}
+                  onClick={() => {
+                    setActiveId(item.id)
+                    setPushNote(null)
+                  }}
                 >
                   <div className="rv-item-head">
                     <span className="rv-item-title">最近 {item.window_days} 天</span>
                     {item.trigger === 'schedule' && <span className="rv-tag">定时</span>}
-                    {item.summary.health_score !== null && (
-                      <span className="rv-tag" data-kind="muted">
-                        体检 {item.summary.health_score}
-                      </span>
-                    )}
-                    {item.summary.analysis_source === 'rule' && (
-                      <span className="rv-tag" data-kind="muted">
-                        规则
-                      </span>
-                    )}
                     <ChevronRight size={14} className="rv-item-arrow" />
                   </div>
                   <div className="rv-item-meta">
@@ -327,25 +292,10 @@ export default function Review() {
                     {fmtClock(item.created_at)}
                   </div>
                   <div className="rv-item-stats">
-                    <span>{item.summary.documents} 份资料</span>
-                    <span>{item.summary.sessions} 套练习</span>
-                    <span
-                      data-tone={
-                        item.summary.answered === 0
-                          ? 'muted'
-                          : item.summary.accuracy >= 70
-                            ? 'good'
-                            : 'warn'
-                      }
-                    >
-                      {item.summary.answered === 0 ? '未作答' : `正确率 ${item.summary.accuracy}%`}
-                    </span>
-                    <span data-tone={item.summary.wrong > 0 ? 'warn' : 'muted'}>
-                      错题 {item.summary.wrong}
-                    </span>
                     <span data-tone={item.push_status === 'failed' ? 'bad' : 'muted'}>
-                      {PUSH_LABEL[item.push_status]}
+                      {PUSH_LABEL[item.push_status] ?? item.push_status}
                     </span>
+                    <span data-tone="muted">{item.trigger === 'schedule' ? '定时生成' : '手动生成'}</span>
                   </div>
                 </button>
               ))}
@@ -357,55 +307,22 @@ export default function Review() {
           <div className="card">
             <div className="card-head">
               <h2>
-                <CalendarClock size={15} /> 定时与推送
+                <Mail size={15} /> 推送说明
               </h2>
             </div>
-            <div className="mini-list">
-              <div className="mini-item">
-                <span className="k">触发时间</span>
-                <span className="n">{scheduleText}</span>
-              </div>
-              <div className="mini-item">
-                <span className="k">状态</span>
-                <span className="n" data-tone={schedule?.enabled ? 'good' : 'muted'}>
-                  {schedule?.enabled ? '已开启' : '已关闭'}
-                </span>
-              </div>
-              <div className="mini-item">
-                <span className="k">下次触发</span>
-                <span className="n">{nextRun || (schedule?.enabled ? '待计算' : '—')}</span>
-              </div>
-              <div className="mini-item">
-                <span className="k">任务</span>
-                <span className="n">体检 + 复盘</span>
-              </div>
-              <div className="mini-item">
-                <span className="k">邮件</span>
-                <span className="n">{PUSH_LABEL[pushState.status]}</span>
-              </div>
-            </div>
             <div className="card-body">
+              <p className="npr-hint">
+                生成后可以把报告推送到设置里配置的邮箱；SMTP 未配置时只能本地查看。
+              </p>
               <div className="notice" style={{ marginTop: 2 }}>
-                <Mail />
-                <span>每周定时会先体检知识库，再生成回顾；只在 A4S 运行时触发，关机期间不补发。</span>
+                <CalendarClock />
+                <span>报告汇总所选窗口内的资料、练习与错题数据，不会修改任何记录。</span>
               </div>
-              <div className="rv-actions-row">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  icon={<Timer size={13} />}
-                  loading={busy === 'run'}
-                  onClick={() => void runNow()}
-                >
-                  立即跑一次
-                </Button>
-                <Link to="/settings" className="btn btn-sm">
-                  去设置
-                </Link>
-              </div>
+              <Link to="/settings" className="btn btn-sm btn-outline npr-settings-link">
+                去设置
+              </Link>
             </div>
           </div>
-
         </div>
       </div>
 
@@ -417,7 +334,9 @@ export default function Review() {
               {fmtDay(detail.period_end)}
             </h2>
             <div className="rv-detail-actions">
-              <span className="rv-source">{SOURCE_LABEL[detail.summary.analysis_source]}</span>
+              <span className="rv-source">
+                {PUSH_LABEL[detail.push_status] ?? detail.push_status}
+              </span>
               <Button
                 size="sm"
                 variant="ghost"
@@ -425,7 +344,7 @@ export default function Review() {
                 loading={busy === 'push'}
                 onClick={() => void push(detail.id)}
               >
-                {detail.push_status === 'failed' ? '重新推送' : '发送邮件'}
+                推送
               </Button>
               <Button
                 size="sm"
@@ -437,8 +356,32 @@ export default function Review() {
               </Button>
             </div>
           </div>
+
+          {pushNote && (
+            <div className={`notice ${pushNote.ok ? 'notice-ok' : 'notice-warn'}`}>
+              {pushNote.ok ? <Mail /> : <TriangleAlert />}
+              <span>{pushNote.message || (pushNote.ok ? '已推送' : '推送失败')}</span>
+            </div>
+          )}
+
           <div className="rv-detail-body">
             <MarkdownView markdown={detail.markdown} />
+          </div>
+
+          <div className="npr-metrics">
+            <h3>指标</h3>
+            {metrics.length === 0 ? (
+              <p className="npr-hint">这份报告没有附带指标。</p>
+            ) : (
+              <div className="mini-list">
+                {metrics.map((item) => (
+                  <div key={item.key} className="mini-item">
+                    <span className="k">{item.label}</span>
+                    <span className="n">{item.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -456,7 +399,6 @@ export default function Review() {
             <Button
               variant="danger"
               loading={busy === 'delete'}
-              icon={<RefreshCw size={13} />}
               onClick={() => confirmId && void remove(confirmId)}
             >
               确认删除

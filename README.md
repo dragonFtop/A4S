@@ -2,39 +2,29 @@
 
 面向大学生的**个人学习助手**：把课程资料变成可问答、可出题、可回顾的知识底座。
 
-全部数据留在本机——资料、笔记、练习、报告都写进本地 SQLite，只有调用模型时才会联网。
-账号、空间与小组协作也跑在本机；把 `server` 部署到一台公用机器后，还可以按需接入小组公共库与别人的知识库，服务器不在线时界面直接显示离线，功能不受影响。
+全部数据留在本机——资料、笔记、练习、报告都写进单个 SQLite（`backend/data/app.db`），只有调用模型时才会联网。v1 是**单进程、单库、单用户**：没有账号、空间、共享与服务端，启动后端并打开前端即可使用。
 
-它也不是「把什么功能都交给模型」：全项目只有一个由模型决定下一步的 Agent——学习计划，其余问答、出题、回顾都是可验证的固定流水线。学习计划内部由四个有限角色协作（观察 → 规划 → 审核 → 写入）；知识库体检是另一条确定性多角色流水线（巡检 → 修复建议 → 审核），不调对话模型。角色拆分的理由不是数量，而是收窄写权限、让审核独立。
+真正由模型决定下一步的只有「计划助理」，且已收敛为**单 Agent**（规划 → 取数 → 成文）；问答、出题、回顾都是可验证的固定流水线，不引入多角色编排。
 
 > 本项目按 **SDD（规约驱动开发）** 推进：先写规约再写代码，实现与规约冲突时先改规约。
 >
-> - 产品规约：[docs/PRD.md](./docs/PRD.md)｜客户端/服务端边界：[docs/CLIENT_SERVER_SPLIT.md](./docs/CLIENT_SERVER_SPLIT.md)｜Agent 取舍：[docs/AGENT_DECISION.md](./docs/AGENT_DECISION.md)｜Agent 机会评估：[docs/AGENT_OPPORTUNITIES.md](./docs/AGENT_OPPORTUNITIES.md)
-> - 当前版本 **v0.2.1**：13 条 P0（FR-01~FR-13）与 FR-14 学习计划、FR-15 多智能体教练、FR-16 知识库体检（含周定时体检复盘）均已落地，拆分后回归 **518 项断言全部通过**（明细见 CLIENT_SERVER_SPLIT §7）。
+> - 产品规约：[docs/PRD_v2.md](./docs/PRD_v2.md)（旧 [docs/PRD.md](./docs/PRD.md) 作为历史基线保留）
+> - 改造规格：[.trae/specs/prd-v2-single-agent/spec.md](./.trae/specs/prd-v2-single-agent/spec.md)｜任务清单：同目录 `tasks.md`
+> - 当前实现：PRD_v2 单 Agent 改造（P0–P5）已完成；唯一入口 `app.main`，唯一数据库 `backend/data/app.db`。
 
 ![学习概览](./docs/screenshots/01-overview.png)
 
 ## 系统架构
 
-浏览器调 `client`，`client` 复用 `shared` 内容栈读写本地 `client.db`；模型与邮件是外部依赖，公共服务端只承载身份、授权与小组公共库，可离线运行。
+浏览器调用本地 FastAPI 进程，进程内直接读写 SQLite（关系表 + FTS5 + sqlite-vec），不经过独立服务端。知识库（KB）是索引隔离单位：一个 KB 一套嵌入模型、维度与检索阈值；资料、题目、笔记、计划、回顾都按 `kb_id` 归属。
 
-![A4S 系统架构](./docs/screenshots/14-architecture.png)
-
-[可交互版本（支持深浅色与缩放）](./docs/architecture.html)
+原文件落在 `backend/data/uploads/`，解析图片落在 `backend/data/images/`；嵌入默认走本地 BGE，LLM 与 SMTP 是外部依赖。
 
 ## 为什么叫 Agent
 
-真正由模型决定下一步的只有导航最上面的「计划助理」。它先把目标放到一边，观察数据再决定怎么做：
+导航里的「计划助理」是唯一的 Agent：给它一句目标，它按 **规划 → 取数 → 成文** 的顺序执行一次，必要时调用资料、练习、错题统计等工具，最后写出一份 7 天计划。过程通过 SSE 逐步推送，历史计划可回看。
 
-1. **查**：观察员只读资料、练习、错题与主题覆盖，产出带证据的事实。
-2. **想**：规划员基于事实决定缺哪块、要不要先出一套题验证。
-3. **审**：审核员用确定性规则核对长度、结构与「依据」里的每个数字，不过就打回重写一次。
-4. **收**：审核通过后，只有记录员能写入一份 7 天计划；不判分、不排复习日期。对外仍是最多 6 步。
-
-页面上只按角色列出「谁做了什么」，不摊开工具原始返回；工具失败会换路，数据为空会先说明再给一份带甄别的起步计划；每次运行的完整过程都能通过 `GET /api/plan/runs/{run_id}` 回放。
-
-「知识库」页的体检道复用同一套角色契约，但不调对话模型：巡检员逐份查解析状态、片段长度、重复与主题覆盖，并用资料原文当探针跑一次检索确认「真的问得到」；修复员只出建议，审核员丢掉没有事实依据的提案。跑完给你一张带分数的清单，不改任何资料。
-判断标准与边界见 [docs/AGENT_DECISION.md](./docs/AGENT_DECISION.md) 与 [docs/PRD.md](./docs/PRD.md) FR-16。
+它不判分、不排复习日期；问答、出题、判分、FSRS 调度都由固定代码完成，结果可复现。知识库体检与多角色教练已在 v1 删除，不再存在。
 
 ---
 
@@ -42,50 +32,102 @@
 
 | 能力 | 说明 |
 |---|---|
-| **计划助理** | 说一句目标，助理会先查资料、练习与错题，再给出一份 7 天计划；页面顶部是资料、片段、正确率与待复习错题四项数据，右侧按角色显示执行过程 |
-| **知识库体检** | 知识库页一键体检：查出 0 片段、解析失败、正文过短、重复资料、空主题与检索不到的资料，给出健康分和修复建议；只读、不调对话模型、不改资料 |
-| **资料入库** | PDF / Word / Markdown / 纯文本；必选主题；支持粘贴文本与网页正文抓取；失败会给出具体原因 |
-| **检索与问答** | 向量 + 全文双路召回，回答带来源角标，可点开原文片段；检索不到时不拿无关片段硬答，先声明"没有找到相关资料"，再用通用知识补答并标明"未使用你的资料"；知识库为空时也能提问，页面顶部只提示一次 |
-| **电子笔记** | 从检索结果或整份资料起草，模板固定结构（章节摘要 / 概念卡 / 代码笔记 / 公式清单），草稿→定稿两态，AI 补写有标记，支持 Markdown 导出 |
-| **检测题** | 单选 / 多选 / 判断 / 简答四种题型，按主题或按资料出题，每题附解析与来源 |
+| **知识库** | 新建 / 改名 / 归档 / 删除 / 重建索引 / 测试连接；单 KB 时自动隐藏切换入口 |
+| **资料入库** | PDF / Word / Markdown / PPTX / 粘贴文本；同 KB 按内容指纹去重；删除前提示影响的 chunk 与错题溯源 |
+| **检索与问答** | 向量 + 全文双路召回（RRF），回答带 `[n]` 角标，可点开原文片段；`empty` / `no_match` 分状态提示；按问题自动路由到相关 KB |
+| **错题提醒** | 命中片段若关联未掌握错题，文末附注提醒，可打开错题卡片重练或标记已掌握 |
+| **电子笔记** | 从检索结果或整份资料起草，模板固定结构（章节摘要 / 概念卡 / 代码笔记 / 公式清单），草稿→定稿两态，支持 Markdown 导出 |
+| **检测题** | 单选 / 多选 / 判断 / 简答四种题型，按 KB / 手动文档 / 近 N 天出题，每题附解析与来源校验 |
 | **作答与判分** | 客观题自动判分，简答题自评；支持断点续答、自动保存、未答提醒 |
-| **错题本** | 答错自动收录，按题目去重累加次数；按主题 / 资料 / 题型 / 时间筛选；勾选重练 |
-| **回顾报告** | 聚合 7 / 14 / 30 天的资料与练习，按主题分组输出五个部分：新增资料、练习情况、错题整理、薄弱点、复习建议 |
-| **定时与邮件** | 每周定时先体检知识库、再生成报告并发到邮箱；报告第六段列出体检分、问题与一句「下一步」；可关闭；失败会记录原因并在界面提示 |
-| **空间与共享** | 注册即得个人空间，可另建学习小组并拉人；小组资料 / 笔记按权限共享；可把某个库只读共享给别人问答 |
-| **可配置** | LLM / Embedding / SMTP 全部可在界面配置，密钥打码显示，支持「测试连接」与「发送测试邮件」 |
+| **错题本** | 答错自动收录，按题目去重累加次数；快照自包含；可按 KB 筛选 |
+| **复习调度** | 新错题次日进到期队列，按 FSRS 推进一步间隔；可标记已掌握移出队列 |
+| **回顾报告** | 聚合 7 / 14 / 30 天的资料与练习，按 KB 输出新增资料、练习情况、错题整理、薄弱点与复习建议 |
+| **计划助理** | 单 Agent 一次规划：读取当前 KB 的资料、练习与错题，产出可执行的学习计划 |
+| **定时与邮件** | 每周定时生成回顾并发送到邮箱；可关闭；失败会记录原因并在界面提示 |
+| **可配置** | LLM / Embedding / SMTP / 定时任务均可在界面配置，密钥打码显示，支持「测试连接」与「发送测试邮件」 |
 
-## 界面
+## 界面与使用说明
 
-| 知识库 | 笔记 |
-|---|---|
-| ![知识库](./docs/screenshots/02-library.png) | ![笔记](./docs/screenshots/09-notes.png) |
+以下截图来自当前版本（默认浅色主题），按日常使用顺序排列。
 
-| 问答（带来源角标） | 练习 |
-|---|---|
-| ![问答](./docs/screenshots/03-chat.png) | ![练习](./docs/screenshots/04-practice.png) |
+### 概览：今天先学什么
 
-| 错题本 | 回顾 |
-|---|---|
-| ![错题本](./docs/screenshots/05-wrongbook.png) | ![回顾](./docs/screenshots/06-review.png) |
+![概览](./docs/screenshots/01-overview.png)
 
-计划助理：顶部是资料、知识片段、练习正确率与待复习错题四项数据，主区是这次的计划，右侧按角色列出助理做了什么。
+- 打开即落在概览：顶部是问候与当前知识库，中间五个数字分别是知识库、资料、题目、错题和今日到期。
+- 「最近资料 / 最近到期」直接列出要处理的文件与错题，点「全部」进入对应页面。
+- 今日到期可以直接去复习，进入错题本的到期队列。
+
+### 知识库：把课程资料放进来
+
+![知识库](./docs/screenshots/02-library.png)
+
+- 左上角切换知识库；同一门课的资料放同一个库，问答和出题都从这里取。
+- 「导入资料」支持 PDF / Word / Markdown / PPTX 和粘贴文本；重复文件按内容指纹自动跳过。
+- 资料列表显示大小、片段数与解析状态；删除前会提示影响的片段与错题溯源。
+
+### 问答：回答带来源
+
+![问答](./docs/screenshots/03-chat.png)
+
+- 顶部选择会话、提问范围与模型，也可以直接输入问题；支持上传图片提问。
+- 回答里的 `[n]` 角标对应资料原文，点击即可展开来源片段；问题涉及多个知识库时会自动路由。
+- 支持新建 / 删除会话；删除会话会连同消息和图片一起清掉。
+
+### 练习：出题、作答与判分
+
+![练习](./docs/screenshots/04-practice.png)
+
+- 按知识库、手动选题或近 N 天出题，题量 1–30 道，题型可选单选 / 多选 / 判断 / 简答。
+- 作答过程自动保存，支持断点续答；交卷后客观题自动判分，简答题自评。
+- 右侧「未完成的练习」可以继续上次进度。
+
+### 错题本：到期复习
+
+![错题本](./docs/screenshots/05-wrongbook.png)
+
+- 「今日到期」按 FSRS 给出今天该复习的题；「错题记录」保留全部错题。
+- 选择题直接标出正确选项，并用「你的答案 → 正确答案」对比；答错自动收录，同一题只累加次数。
+- 可以单题重练、批量重练、标记已掌握，或「已会，不再练」直接移出错题本。
+
+### 笔记：从草稿到定稿
+
+![笔记](./docs/screenshots/09-notes.png)
+
+- 从一条检索结果或整份资料起草，按固定结构生成章节摘要、概念卡、代码笔记和公式清单。
+- 支持草稿 / 定稿两态，可导出 Markdown；笔记不会回灌知识库，避免自己写的内容被当作资料引用。
+
+### 计划助理：一句话生成 7 天计划
 
 ![计划助理](./docs/screenshots/10-plan.png)
 
-| 空间与成员 | 设置 |
+- 输入一个目标（例如「两周内复习完数据结构」），计划助理按「规划 → 取数 → 成文」执行一次。
+- 过程中会读取当前知识库的资料、练习与错题统计，生成可执行的 7 天计划；历史计划可回看。
+
+### 回顾：7 / 14 / 30 天报告
+
+![回顾](./docs/screenshots/06-review.png)
+
+- 选择时间窗生成回顾，汇总新增资料、练习情况、错题整理、薄弱点与复习建议。
+- 可以推送到设置里的邮箱；SMTP 未配置时只保存在本地。
+
+### 设置：模型与通知
+
+![设置](./docs/screenshots/07-settings.png)
+
+- 管理对话模型、视图解析模型与默认嵌入模型，支持测试连接、设为默认。
+- 邮件推送、定时回顾都在这里配置；密钥保存后打码显示，只存在本机 `.env`。
+
+### 深色主题与移动端
+
+| 深色主题 | 移动端 |
 |---|---|
-| ![空间](./docs/screenshots/11-spaces.png) | ![设置](./docs/screenshots/07-settings.png) |
+| ![深色概览](./docs/screenshots/08-overview-dark.png) | ![移动端概览](./docs/screenshots/11-mobile.png) |
 
-深色主题（默认浅色，可随时切换）：
+- 左下角切换明暗主题；深色复用同一套设计令牌，不另做配色。
+- 窄屏下侧栏收成顶部横向导航（可左右滑动），列表与表单改为单列。
 
-![深色概览](./docs/screenshots/08-overview-dark.png)
-
-窄屏下列表与表单改为单列，侧栏收成顶部横向导航：
-
-![移动端概览](./docs/screenshots/12-mobile.png)
-
-视觉与交互约定：
+### 视觉与交互约定
 
 - **默认浅色「白盆地」**：浅蓝灰底 + 实心白面板 + 品牌蓝作唯一信号色；深色主题为深海军蓝，使用同一套令牌。
 - **面板是实心的**：层次靠底色差与 1px 描边，不叠玻璃；解释性文字收进标题旁的小问号，首屏留给数据。
@@ -93,39 +135,19 @@
   1600 / 1920 / 2200 以上内容区、侧栏与字号分档放大，大屏不会出现一条窄内容挂在中间。
 - 正文 14.5px、元信息不低于 12px，长时间阅读不费眼。
 
-## 账号与空间
-
-首次打开落在登录页，注册后自动获得一个个人空间；账号与数据都在本机。
-
-![登录页](./docs/screenshots/13-login.png)
-
-同一个「归属容器」承担两种用途，这是从 ragflow-plus 学来的做法——**团队不另建模型**：
-
-| | 个人空间 | 学习小组 |
-|---|---|---|
-| 创建方式 | 注册时自动建 | 在「空间」页手动建 |
-| 成员 | 只有自己 | 创建者可按用户名加人 |
-| 数据 | 资料/笔记/练习/错题/计划全在里面 | 同左，组内成员共享 |
-| 权限 | 不可加人、不可删 | 唯一 owner 不可移除或降级 |
-
-几条实现上的选择：
-
-- **主题是空间私有的**：两个小组各自都有「未分类」，所以主题表主键是 `(space_id, id)`，不是全局唯一 id。
-- **隔离是 fail-closed**：所有查询都带 `space_id`（必填参数，漏传直接报错），按 id 取不到就返回 404，而不是"不限空间地给出去"。
-- **token 存库不签 JWT**：为了"退出即失效"，代价是每次请求多一次 SQLite 主键查询。
-- **小组投稿先审核**：member 上传的资料与笔记进入待审，owner 批准后才切分、向量化、进检索。
-- **只读共享**：viewer 角色除问答外所有写接口一律 403，界面同时隐藏写按钮。
-
 ## 技术栈
 
 | 层 | 选型 |
 |---|---|
 | 前端 | React 18 + TypeScript + Vite 6 + react-markdown（KaTeX / 代码高亮） |
 | 后端 | Python 3.11+ / FastAPI / SQLAlchemy 2 / Alembic |
-| 关系库 | SQLite（客户端与服务端各一个库文件，可切 PostgreSQL） |
-| 全文检索 | SQLite FTS5 |
-| 向量库 | sqlite-vec（SQLite 扩展，无独立服务进程） |
+| 关系库 | 单个 SQLite 文件 `backend/data/app.db`（可切 PostgreSQL） |
+| 全文检索 | SQLite FTS5（`unicode61`） |
+| 向量库 | sqlite-vec（按 512 / 768 / 1024 维度分表，KB 分区过滤） |
+| 解析 | MinerU（可选，PDF / DOCX 表格、公式、OCR）+ 内置解析器（pypdf / python-docx / python-pptx） |
+| 格式转换 | headless LibreOffice（可选）：PPTX → PDF 后复用解析流程 |
 | 模型 | LLM 走 OpenAI 兼容 API（DeepSeek / 通义 / OpenAI / Moonshot）；Embedding 默认本地 BGE |
+| 复习调度 | FSRS（`py-fsrs`，未安装时使用等价简化调度） |
 | 调度 | APScheduler（进程内，无系统级计划任务） |
 | 桌面外壳 | Tauri 2（`frontend/src-tauri/`，可选；构建需要 Rust 工具链） |
 
@@ -142,12 +164,18 @@
 cd backend
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt      # 核心依赖
-.venv/Scripts/python.exe -m pip install -r requirements-rag.txt  # RAG 依赖（含 torch，约 2GB，首次较慢）
+.venv/Scripts/python.exe -m pip install -r requirements-rag.txt  # RAG / 解析 / FSRS 依赖（含 torch、MinerU，首次较慢）
 
 # 2. 前端
 cd ../frontend
 npm install
 ```
+
+MinerU 与 LibreOffice 都是可选项：
+
+- **MinerU** 用于 PDF / DOCX 的高质量解析；未安装或不可用时自动回退内置解析器，接口仍可用，`/api/health` 的 `mineru_available` 为 `false`。
+- **LibreOffice** 用于 PPTX → PDF；未安装时内置解析器改用 `python-pptx` 抽文本框，`libreoffice_available` 为 `false`。旧版 `.ppt` 仍建议安装 LibreOffice。
+- MinerU 模型在首次解析扫描件 / 表格时下载，不影响启动时间。
 
 ## 配置
 
@@ -160,11 +188,11 @@ LLM_API_KEY=你的密钥
 LLM_MODEL=deepseek-chat
 ```
 
-其余可全部省略，之后在「设置」页里配。配置优先级：**`.env` < 界面保存的值**，界面保存会写回 `.env`，重启后仍生效。
+其余可全部省略，之后在「设置」页里配。配置优先级：**`.env` < 界面保存的值**，界面保存会写回 `.env`，重启后仍生效。默认嵌入为本地 `BAAI/bge-base-zh-v1.5`（dim 768），新建 KB 时可改为云端 embedding。
+
+可选开关：`MINERU_ENABLED=true`、`LIBREOFFICE_PATH=`（空 = 自动探测 `soffice`）、`FSRS_ENABLED=true`。
 
 密钥只存在本地 `.env`，已列入 `.gitignore`，界面展示时打码（`sk-***abc`）。
-
-可选：填 `SERVER_URL=http://<服务器>:8100` 进入联机模式，客户端会探测服务端并用 `disabled / online / offline` 三态徽标显示结果；留空为纯本地模式。
 
 ## 启动
 
@@ -173,61 +201,59 @@ LLM_MODEL=deepseek-chat
 **方式二（手动）**：
 
 ```bash
-# 终端 1：客户端（本地应用，必须能独立跑）
+# 终端 1：后端（在 backend 目录）
 cd backend
-.venv/Scripts/python.exe -m uvicorn client.main:app --reload --port 8000
+.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 # 终端 2：前端
 cd frontend
 npm run dev
-
-# 终端 3（可选）：公共服务端，只有需要小组公共库 / 联邦检索时才启动
-cd backend
-.venv/Scripts/python.exe -m uvicorn server.main:app --port 8100
 ```
 
 - 前端 http://localhost:5173
 - 接口文档 http://127.0.0.1:8000/docs
-- 健康检查 http://127.0.0.1:8000/api/health
+- 健康检查 http://127.0.0.1:8000/api/health，返回 `status / version / env / db / llm_configured / mineru_available / libreoffice_available`
 
 > 若 8000 端口被占用，uvicorn 会以 10048 静默退出。先 `netstat -ano | findstr :8000` 找 PID，再 `taskkill /F /PID <pid>`。
 
 ## 五分钟上手
 
-0. **注册 / 登录**：首次打开会落在登录页。账号在本机创建，注册后自动获得一个个人空间。
-   想和同学共用资料，就在「空间」页建一个学习小组，把对方用户名加进来。
-1. **建主题**：进「知识库」，首次会提示从预置包一键创建（计算机核心 / AI 与大模型 / 数学 …），也可以自己建。
-2. **导入资料**：拖入 PDF 或粘贴文本，必须选主题——主题是后续出题、错题统计、报告分组的最小单位。
-3. **问一句**：进「问答」，问资料里的事。回答下方有来源角标，点开可看原文片段。
-4. **做题**：进「练习」，选范围与题型数量，生成后作答。交卷即出分数与逐题回顾。
-5. **看回顾**：进「回顾」选 7 天点生成。报告会告诉你哪块最弱、下一步先补什么。
-6. **找助理**：侧栏最上面的「计划助理」，写一句目标（可不填），它会边查边排，过程全程可见。
+上面的「界面与使用说明」已经按页面走了一遍；文字版清单：
+
+1. **打开首页**：默认落在概览，四卡显示资料数 / 题目数 / 错题数 / 今日到期；零数据时给出引导。
+2. **建 / 选知识库**：默认已有「我的知识库」，可在「知识库」页改名或新建。
+3. **导入资料**：拖入 PDF / Word / Markdown / PPTX 或粘贴正文；重复文件会按内容指纹跳过。
+4. **问一句**：进「问答」，默认查当前 KB；问题涉及其他库时会自动路由，回答带来源角标。
+5. **做题**：进「练习」，按 KB / 文档 / 近 N 天出 1~30 道，交卷即出分数与逐题回顾。
+6. **复习**：进「错题本」看到期队列与错题卡片；「标记已掌握」移出队列，「重练这一题」复用快照。
+7. **回顾 / 计划**：「回顾」生成报告并可邮件推送；「计划助理」写一句目标，由单 Agent 给出 7 天计划。
 
 ## 目录结构
 
 ```
 backend/
-├── shared/                  # 两端共用：领域对象、模型、仓储、解析/切分/检索、账号与空间
-│   ├── api/                 # 账号、空间、共享、资料、笔记、主题、概览
-│   ├── services/            # 入库 / 索引 / 笔记 / 主题 / 判分 / 空间 / 共享
-│   ├── infrastructure/      # db / llm / parsers / splitter / vectorstore / fts / mail
-│   └── app_factory.py       # 应用工厂：建表、CORS、挂路由
-├── client/                  # 本地应用（可脱离服务端运行）
-│   ├── main.py              # 入口：shared + client 路由 + 调度器
-│   ├── api/                 # chat / practice / review / plan / settings / server_link
-│   └── services/            # 问答 / 练习 / 回顾 / 规划 Agent 与工具（agents/ 下为教练四角色 + 体检三角色）
-├── server/                  # 公共服务端（只挂 shared 路由 + 联邦中继）
-└── app/main.py              # 过渡兼容入口，等价于 client.main
+├── app/main.py              # 唯一入口：uvicorn app.main:app
+├── shared/                  # 单库共用的内容栈
+│   ├── api/                 # 健康 / 知识库 / 资料 / 笔记 / 概览 / 回顾
+│   ├── services/            # 入库 / 索引 / 检索 / 路由 / 判分 / FSRS
+│   ├── repositories/        # 资料 / 片段 / 题目 / 练习 / 错题 / 笔记 / 计划 / 回顾
+│   ├── domain/              # 领域对象与枚举
+│   ├── infrastructure/      # db / llm / parsers / splitters / vectorstore / mail
+│   ├── schemas/             # 接口 DTO
+│   └── app_factory.py       # 应用装配：CORS、路由、启动建库
+├── client/                  # 本地功能（问答 / 练习 / 计划 / 设置）
+│   ├── api/                 # chat / practice / plan / schedule / settings
+│   └── services/            # 问答 / 练习题 / 单 Agent 计划 / 回顾
+├── migrations/versions/     # 仅 0001_v1.py 一份 v1 baseline
+└── data/                    # app.db、uploads/、images/
 frontend/
 ├── src/api/client.ts        # 全部接口封装
 ├── src/components/          # 布局、Toast、基础件与各业务组件
-├── src/context/             # 登录态与当前空间
-├── src/pages/               # 概览 / 知识库 / 笔记 / 问答 / 练习 / 错题本 / 计划 / 回顾 / 空间 / 共享 / 设置 / 登录
-├── src/styles/              # tokens.css（令牌）+ base / layout / components / pages
+├── src/context/             # KBContext：当前知识库
+├── src/pages/               # 概览 / 知识库 / 笔记 / 问答 / 练习 / 错题本 / 计划 / 回顾 / 设置
+├── src/styles/              # tokens（令牌）+ base / layout / components / pages + chat / kb / practice 分页样式
 └── src-tauri/               # Tauri 2 桌面外壳（可选）
 ```
-
-> 每个目录具体管什么、一条请求怎么流过客户端，见 **[docs/CLIENT_SERVER_SPLIT.md](./docs/CLIENT_SERVER_SPLIT.md)**。
 
 ## 可替换能力
 
@@ -236,52 +262,27 @@ frontend/
 | 能力 | 工厂函数 | 现有实现 |
 |---|---|---|
 | 对话模型 | `build_llm()` | `deepseek` / `qwen` / `openai` / `moonshot`（全走 OpenAI 兼容协议） |
-| 向量化 | `build_embedding()` | 本地 BGE（`local`/`bge`）/ 云端 API（`cloud`/`openai`） |
-| 文档解析 | `resolve_parser(ext)` | PDF / DOCX / Markdown / 纯文本 |
-| 出题 | `LLMTypedGenerator(type)` | 单选 / 多选 / 判断 / 简答 |
+| 向量化 | `build_embedding_for(...)` | 本地 BGE（`local`）/ 云端 API（`cloud`），按 KB 配置 |
+| 文档解析 | `parse_document(...)` | MinerU（可用时）→ 内置 PDF / DOCX / Markdown / PPTX / 粘贴 |
 | 邮件推送 | `build_notifier()` | SMTP |
 
-`/api/health` 的 `extensions` 字段会直接回显各扩展点的已注册键。
+`/api/health` 会回显 `mineru_available` 与 `libreoffice_available`，可直接确认解析降级状态。
 
-## 测试
-
-每个里程碑都有独立冒烟脚本，跑在各自的临时库上，不碰开发库。拆分后回归合计 **518 项断言**：
+## 验证
 
 ```bash
 cd backend
-.venv/Scripts/python.exe scripts/smoke_m2.py      # 资料入库与索引（22）
-.venv/Scripts/python.exe scripts/smoke_m25.py     # 电子笔记（46）
-.venv/Scripts/python.exe scripts/smoke_m3.py      # 问答与检索范围（31）
-.venv/Scripts/python.exe scripts/smoke_m4.py      # 出题（61）
-.venv/Scripts/python.exe scripts/smoke_m4b.py     # 作答判分与错题本（84）
-.venv/Scripts/python.exe scripts/smoke_m5.py      # 回顾报告、定时推送与周体检（56）
-.venv/Scripts/python.exe scripts/smoke_m6.py      # 设置与索引（43）
-.venv/Scripts/python.exe scripts/smoke_m7.py      # 学习计划多智能体（69，--real 走真实模型）
-.venv/Scripts/python.exe scripts/smoke_m8_health.py  # 知识库体检道（38）
-.venv/Scripts/python.exe scripts/smoke_rag.py     # 混合检索与空间隔离（18）
-.venv/Scripts/python.exe scripts/smoke_auth.py    # 账号 / 空间隔离 / 小组权限（31）
-.venv/Scripts/python.exe scripts/smoke_share.py   # 共享授权与只读保护（32）
+.venv/Scripts/python.exe -c "from app.main import app; print(app.title)"
+.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000
+# 另开终端
+curl http://127.0.0.1:8000/api/health
 ```
 
-另有拆分与协作链路的专项脚本：`smoke_p15_review.py`（投稿审核）、`smoke_p2_catalog.py`（公共目录）、
-`smoke_p4_backup.py`（备份）、`smoke_p4_ui_contract.py`（前端契约）、`integration_p3_federation.py`（三进程联邦）。
-
-探针召回另有 8 个单元测试（标准库 `unittest`，桩掉片段仓储与检索，不连库、不加载 Embedding），不计入上面的冒烟断言：
-
-```bash
-cd backend
-.venv/Scripts/python.exe -m unittest discover -s tests -v
-```
-
-`smoke_m7.py` 校验学习教练的四角色边界：空库先提示再给起步计划、角色交接与步数上限、审核拦截短计划与无出处数字、
-`agent_runs` / `agent_steps` 可回放、工具报错继续换路、页面关闭后无后台残留。
-体检报出资料问题后，下一次计划会多一步「读取知识库体检」，把高危 / 中危问题并进依据；体检没跑过则不受影响。
-`smoke_m8_health.py` 校验体检道：空库给 0 分、各类问题都能报出、可问答性探针能命中也能报出未召回、Embedding 不可用时探针跳过不误报、建议可对回问题、体检不改资料、空间隔离。
-定时任务先体检再复盘：`smoke_m5.py` 额外校验每个空间都会产生一条 `trigger=schedule` 的体检、回顾含「六、资料体检」与「下一步」、列表带体检分。
+前端构建：`cd frontend && npm run build`。
 
 ## 数据库迁移
 
-开发环境启动时自动执行 `alembic upgrade head`。客户端与服务端各有一个库文件，同一条迁移链分别 upgrade：
+开发环境启动时自动执行 `alembic upgrade head`。v1 只有一份 baseline `backend/migrations/versions/0001_v1.py`，不保留历史版本：
 
 ```bash
 cd backend
@@ -289,19 +290,15 @@ cd backend
 .venv/Scripts/alembic upgrade head
 ```
 
-从旧版升级时先跑一次数据迁移（把 `app.db` 搬到 `client.db`，原库归档可回滚）：
-
-```bash
-.venv/Scripts/python.exe scripts/migrate_split_db.py --dry-run
-.venv/Scripts/python.exe scripts/migrate_split_db.py
-```
-
-切换 PostgreSQL 只需改 `.env` 的 `DATABASE_URL`，业务代码不动（仓储层已做方言隔离）。
+数据库是单文件 `backend/data/app.db`，直接复制该文件即可备份 / 迁移。切换 PostgreSQL 只需改 `.env` 的 `DATABASE_URL`，业务代码不动（仓储层已做方言隔离）。
 
 ## 常见问题
 
 **Q：`/api/health` 里 `llm_configured: false`？**
 `.env` 没填 `LLM_API_KEY`。填完重启后端，或直接在「设置」页填并点「测试连接」。
+
+**Q：`mineru_available` / `libreoffice_available` 为 false 有影响吗？**
+不影响启动。PDF / DOCX 会回退内置解析器；PPTX 在无 LibreOffice 时用 python-pptx 抽文本框。扫描件或复杂表格建议装 MinerU。
 
 **Q：出题 / 生成回顾很慢？**
 它们都在等模型。出题约 20~60 秒（走后台任务 + 轮询），回顾约 10~30 秒（同步返回，界面有明确的生成中状态）。模型慢不是卡死，别重复点。
@@ -313,30 +310,27 @@ cd backend
 先用「发送测试邮件」，它会真的发一封。常见原因：用了登录密码而不是 **SMTP 授权码**；465 端口要开 SSL、587 端口要关 SSL 走 STARTTLS。失败原因会写在提示里，报告不会丢。
 
 **Q：定时任务关机后会补发吗？**
-不会。v0.1 起就不注册系统计划任务，应用未运行时不会触发（补发列为 P1）。想在启动时立刻补一份，去「回顾」点「立即跑一次」；这一次会先体检再生成报告。
+不会。应用未运行时不会触发（补发列为 P1）。想在启动时立刻补一份，去「回顾」点「立即跑一次」。
 
 **Q：换 Embedding 模型后检索结果不对？**
-维度不一致时索引会失效。设置页会提示，并在「索引」里提供重建入口，重建会重新向量化全部片段。
-
-**Q：顶栏显示「服务器离线」有影响吗？**
-没有。个人资料、问答、练习、笔记、计划全部在本地客户端完成；只有小组公共库与联邦检索需要服务端，离线时这些入口会给出明确提示。
+每个 KB 有自己的嵌入模型与维度。指纹不一致时检索会被拒绝，在该 KB 的「索引」里重建即可，重建会重新向量化该库全部片段。
 
 ## 已知限制
 
-- **扫描版 PDF 无 OCR**：纯图片 PDF 解析出来是空的，会明确报错而不是塞进空片段。
+- **内置解析器无 OCR**：纯图片 PDF 会明确报错而不是塞进空片段；装 MinerU 后可解析扫描件。
 - **简答题不自动判分**：只看自评「掌握 / 未掌握」。本地模型判主观题不可靠，宁可不判。
-- **账号只在本机**：没有云端身份体系，换一台机器需要重新注册；`server` 端的小组库是另一套独立数据。
+- **单机单用户**：没有账号、空间与多机同步；数据在本机 `backend/data/app.db`。
 - **笔记不回灌知识库**：笔记是学习产物，不参与检索，避免「自己写的话被当成资料引用」。
 - **定时任务不持久**：进程内调度，重启后按配置重新装载，关机期间不补发。
 - **模型输出需容错**：所有解析路径都有校验（来源编号白名单、答案归一化、JSON 容错），但极端情况下可能少出几道题。
-- **计划不做后台常驻**：规划 Agent 一次会话出一份计划，关掉页面就停，不会自己继续跑；只做 7 天粒度，没有月/季度规划（数据撑不住）。
+- **计划不做后台常驻**：单 Agent 一次会话出一份计划，关掉页面就停；只做 7 天粒度，没有月 / 季度规划。
 - **桌面外壳未在本机构建**：Tauri 2 骨架与步骤已就位（`frontend/src-tauri/BUILD.md`），当前环境缺少 Rust 工具链，`tauri dev/build` 未实测。
 - **移动端是响应式适配**：窄屏可用，但没有独立的移动 App，也不做手势与离线缓存。
 
 ## 版本状态
 
-**v0.2.0**：客户端/服务端拆分（P0→P4）完成，账号 / 空间 / 小组投稿审核 / 共享 / 公共目录 / 联邦检索 / 备份全部落地；
-FR-14 学习计划补齐「接下来做什么」，拆分后回归 507 项断言全过。
-**v0.2.1**：教练道升级为有限多智能体；知识库体检上线（含探针召回），周定时任务改为「先体检、再复盘」，体检结论进入回顾第六段；问答与计划不再因「库是空的」拒答，改为先声明再作答；回归 518 项断言。
+**当前（PRD_v2 单 Agent）**：单进程 `app.main` + 单库 `backend/data/app.db`，KB 为索引隔离单位；笔记 / 计划 / 回顾按 `kb_id` 保留；计划助理为单 Agent；错题用 FSRS 调度。账号、空间、共享、联邦、网页抓取、标签、知识库体检与多智能体编排均已删除。
 
-后续迭代方向：OCR、间隔重复排期（SM-2 / FSRS）、补发机制、笔记回灌、错题转笔记、题型自定义、日历排期、L1 插件协议。
+**历史**：v0.2.x 的客户端 / 服务端拆分与多角色教练版本已由本次改造取代，详见 [docs/PRD.md](./docs/PRD.md)。
+
+后续迭代方向：AI 讲义、Anki `.apkg` 导出、OCR 增强、补发机制、错题转笔记、题型自定义、日历排期。

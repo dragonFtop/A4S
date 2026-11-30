@@ -10,16 +10,17 @@
 
 :root {
   /* ---------- 底 ---------- */
-  --bg: #f5f8fd;
+  --bg: #f4f7fc;
   --bg-2: #ffffff;
 
   /* ---------- 面板：三个明确的层级 ---------- */
   --surface: #ffffff;
-  --surface-2: #f2f6fc;
-  --surface-3: #e6eef9;
-  --line: rgba(17, 40, 74, 0.085);
-  --line-2: rgba(17, 40, 74, 0.16);
+  --surface-2: #f3f6fc;
+  --surface-3: #e8eef9;
+  --line: rgba(17, 40, 74, 0.08);
+  --line-2: rgba(17, 40, 74, 0.15);
   --hi: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --hi-2: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 
   /* ---------- 墨 ---------- */
   --ink: #0f172a;
@@ -101,8 +102,8 @@
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 14px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
   --radius-full: 999px;
 
   --rail-w: 248px;
@@ -113,6 +114,8 @@
   --shadow-lg: 0 1px 2px rgba(18, 38, 74, 0.04), 0 18px 40px -28px rgba(18, 38, 74, 0.24);
   /* 卡片只用一层贴近的浅影，层次交给描边与底色 */
   --shadow-card: 0 1px 1px rgba(18, 38, 74, 0.04), 0 8px 22px -20px rgba(18, 38, 74, 0.2);
+  /* 悬停时只把影子拉开一点，不做夸张的浮起 */
+  --shadow-card-hover: 0 2px 4px rgba(18, 38, 74, 0.05), 0 16px 34px -26px rgba(18, 38, 74, 0.34);
   --shadow-pop: 0 18px 44px -18px rgba(18, 38, 74, 0.28), 0 0 0 1px var(--line);
   /* 浮层（问号气泡、下拉等）的底：浅色直接上纯白 */
   --pop: #ffffff;
@@ -121,6 +124,10 @@
   --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
   --duration-fast: 140ms;
   --duration: 200ms;
+  --duration-slow: 320ms;
+
+  /* 统一的聚焦环：键盘导航时出现，鼠标点击不出现 */
+  --ring: 0 0 0 3px var(--amber-soft);
 
   color-scheme: light;
 }
@@ -139,6 +146,7 @@
   --line: rgba(255, 255, 255, 0.09);
   --line-2: rgba(255, 255, 255, 0.17);
   --hi: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --hi-2: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 
   --ink: #e9eefb;
   --ink-2: #9aa7bd;
@@ -172,6 +180,7 @@
   --shadow-md: 0 10px 24px -22px rgba(0, 0, 0, 0.9);
   --shadow-lg: 0 22px 52px -38px rgba(0, 0, 0, 0.95);
   --shadow-card: 0 1px 1px rgba(0, 0, 0, 0.16), 0 10px 26px -30px rgba(0, 0, 0, 0.65);
+  --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.24), 0 18px 38px -26px rgba(0, 0, 0, 0.8);
   --shadow-pop: 0 14px 36px -20px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--line);
   --pop: #1b2434;
 
