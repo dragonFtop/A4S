@@ -1,30 +1,52 @@
-# A4S · Agent For Students
+<p align="center">
+  <img src="frontend/public/logo.png" alt="A4S" width="160" />
+</p>
 
-面向大学生的**个人学习助手**：把课程资料变成可问答、可出题、可回顾的知识底座。
+<h1 align="center">A4S · Agent For Students</h1>
 
-全部数据留在本机——资料、笔记、练习、报告都写进单个 SQLite（开发态为 `backend/data/app.db`，桌面版为 `%APPDATA%\com.a4s.client\app.db`），只有调用模型时才会联网。v1 是**单进程、单库、单用户**：没有账号、空间、共享与服务端，启动后端并打开前端即可使用。
+<p align="center">
+  面向大学生的个人学习助手：把课程资料变成可问答、可出题、可复习的知识底座。
+</p>
 
-真正由模型决定下一步的只有「计划助理」，且已收敛为**单 Agent**（规划 → 取数 → 成文）；问答、出题、回顾都是可验证的固定流水线，不引入多角色编排。
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-2563EB?style=flat-square" />
+  <img alt="local first" src="https://img.shields.io/badge/Data-Local--First-0EA5E9?style=flat-square" />
+  <img alt="python" src="https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" />
+  <img alt="fastapi" src="https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white" />
+  <img alt="react" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=20232A" />
+  <img alt="typescript" src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" />
+  <img alt="vite" src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white" />
+  <img alt="tauri" src="https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white" />
+  <img alt="sqlite" src="https://img.shields.io/badge/SQLite-FTS5%20%2B%20vec-003B57?style=flat-square&logo=sqlite&logoColor=white" />
+  <img alt="windows" src="https://img.shields.io/badge/Desktop-Windows%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" />
+  <img alt="status" src="https://img.shields.io/badge/status-active-22C55E?style=flat-square" />
+  <img alt="prs" src="https://img.shields.io/badge/PRs-welcome-8B5CF6?style=flat-square" />
+</p>
 
-> 本项目按 **SDD（规约驱动开发）** 推进：先写规约再写代码，实现与规约冲突时先改规约。
->
-> - 产品规约：[docs/PRD_v2.md](./docs/PRD_v2.md)（旧 [docs/PRD.md](./docs/PRD.md) 作为历史基线保留）
-> - 改造规格：[.trae/specs/prd-v2-single-agent/spec.md](./.trae/specs/prd-v2-single-agent/spec.md)｜任务清单：同目录 `tasks.md`
-> - 当前实现：PRD_v2 单 Agent 改造（P0–P5）已完成；唯一入口 `app.main`，唯一数据库 `backend/data/app.db`。
+<p align="center">
+  全部数据留在本机——资料、笔记、练习、报告都写进单个 SQLite（开发态 <code>backend/data/app.db</code>，桌面版 <code>%APPDATA%\com.a4s.client\app.db</code>），只有调用模型时才会联网。
+</p>
 
-![学习概览](./docs/screenshots/01-overview.png)
+<p align="center">
+  <a href="#系统架构">系统架构</a> ·
+  <a href="#能做什么">能力</a> ·
+  <a href="#界面与使用说明">界面</a> ·
+  <a href="#技术栈">技术栈</a> ·
+  <a href="#桌面版windows">桌面版</a> ·
+  <a href="#常见问题">FAQ</a>
+</p>
+
+> 本项目按 **SDD（规约驱动开发）** 推进：先写规约再写代码，实现与规约冲突时先改规约。产品规约见 [docs/PRD_v2.md](./docs/PRD_v2.md)，旧版 [docs/PRD.md](./docs/PRD.md) 作为历史基线保留。
+
+<p align="center">
+  <img src="docs/screenshots/01-overview.png" alt="A4S 学习概览" width="920" />
+</p>
 
 ## 系统架构
 
-浏览器（开发态）或 Tauri 内嵌 WebView（桌面版）调用本地 FastAPI 进程，进程内直接读写 SQLite（关系表 + FTS5 + sqlite-vec），不经过独立服务端。知识库（KB）是索引隔离单位：一个 KB 一套嵌入模型、维度与检索阈值；资料、题目、笔记、计划、回顾都按 `kb_id` 归属。
+浏览器（开发态）或 Tauri 内嵌 WebView（桌面版）调用本地 FastAPI 进程，进程内直接读写 SQLite（关系表 + FTS5 + sqlite-vec），不经过独立服务端。知识库（KB）是索引隔离单位：一个 KB 一套嵌入模型、维度与检索阈值；资料、题目、笔记、回顾都按 `kb_id` 归属。
 
 原文件落在数据目录的 `uploads/`，解析图片落在 `images/`；嵌入默认走本地 BGE，LLM 与 SMTP 是外部依赖。桌面版由 Tauri 拉起 Python sidecar，监听 `127.0.0.1:18765`。
-
-## 为什么叫 Agent
-
-导航里的「计划助理」是唯一的 Agent：给它一句目标，它按 **规划 → 取数 → 成文** 的顺序执行一次，必要时调用资料、练习、错题统计等工具，最后按 7 / 14 / 30 天的周期写出一份学习计划。过程通过 SSE 逐步推送，历史计划可回看。
-
-它不判分、不排复习日期；问答、出题、判分、FSRS 调度都由固定代码完成，结果可复现。知识库体检与多角色教练已在 v1 删除，不再存在。
 
 ---
 
@@ -42,7 +64,6 @@
 | **错题本** | 答错自动收录，按题目去重累加次数；快照自包含；可按 KB 筛选 |
 | **复习调度** | 新错题次日进到期队列，按 FSRS 推进一步间隔；可标记已掌握移出队列 |
 | **回顾报告** | 聚合 7 / 14 / 30 天的资料与练习，按 KB 输出新增资料、练习情况、错题整理、薄弱点与复习建议 |
-| **计划助理** | 单 Agent 一次规划：读取当前 KB 的资料、练习与错题，按 7 / 14 / 30 天（默认 14）产出学习计划 |
 | **定时与邮件** | 每周定时生成回顾并发送到邮箱；可关闭；失败会记录原因并在界面提示 |
 | **可配置** | LLM / Embedding / SMTP / 定时任务均可在界面配置，密钥打码显示，支持「测试连接」与「测试登录」 |
 
@@ -96,13 +117,6 @@
 
 - 从已入库资料的内容段、粘贴文本或上传文件起草，按固定结构生成章节摘要、概念卡、代码笔记和公式清单。
 - 支持草稿 / 定稿两态，可编辑 Markdown、切换编辑 / 双栏 / 预览；笔记不会回灌知识库，避免自己写的内容被当作资料引用。
-
-### 计划助理：一句话生成学习计划
-
-![计划助理](./docs/screenshots/10-plan.png)
-
-- 输入一个目标（例如「两周内复习完数据结构」），计划助理按「规划 → 取数 → 成文」执行一次。
-- 计划周期可选 7 / 14 / 30 天（默认 14 天）；过程中读取当前知识库的资料、练习与错题统计，生成可执行的计划，历史计划可回看。
 
 ### 回顾：7 / 14 / 30 天报告
 
@@ -242,7 +256,7 @@ Tauri 2 + Python sidecar：安装后双击 A4S 即可使用，后端随应用启
 4. **问一句**：进「问答」，默认查当前 KB；问题涉及其他库时会自动路由，回答带来源角标。
 5. **做题**：进「练习」，按 KB / 文档 / 近 N 天出 1~30 道，交卷即出分数与逐题回顾。
 6. **复习**：进「错题本」看到期队列与错题卡片；「标记已掌握」移出队列，「重练这一题」复用快照。
-7. **回顾 / 计划**：「回顾」生成报告并可邮件推送；「计划助理」写一句目标，由单 Agent 按 7 / 14 / 30 天给出计划。
+7. **回顾**：「回顾」生成报告并可邮件推送；设置里可开启每周定时回顾。
 
 ## 目录结构
 
@@ -253,14 +267,14 @@ backend/
 ├── shared/                  # 单库共用的内容栈
 │   ├── api/                 # 健康 / 知识库 / 资料 / 笔记 / 概览 / 回顾
 │   ├── services/            # 入库 / 索引 / 检索 / 路由 / 判分 / FSRS
-│   ├── repositories/        # 资料 / 片段 / 题目 / 练习 / 错题 / 笔记 / 计划 / 回顾
+│   ├── repositories/        # 资料 / 片段 / 题目 / 练习 / 错题 / 笔记 / 回顾
 │   ├── domain/              # 领域对象与枚举
 │   ├── infrastructure/      # db / llm / parsers / splitters / vectorstore / mail
 │   ├── schemas/             # 接口 DTO
 │   └── app_factory.py       # 应用装配：CORS、路由、启动建库
-├── client/                  # 本地功能（问答 / 练习 / 计划 / 设置）
-│   ├── api/                 # chat / practice / plan / schedule / settings
-│   └── services/            # 问答 / 练习题 / 单 Agent 计划 / 回顾
+├── client/                  # 本地功能（问答 / 练习 / 回顾 / 设置）
+│   ├── api/                 # chat / practice / schedule / settings
+│   └── services/            # 问答 / 练习题 / 回顾
 ├── migrations/versions/     # 仅 0001_v1.py 一份 v1 baseline
 ├── scripts/                 # 开发与维护脚本
 ├── data/                    # 开发态数据：app.db、uploads/、images/
@@ -269,7 +283,7 @@ frontend/
 ├── src/api/client.ts        # 全部接口封装
 ├── src/components/          # 布局、Toast、基础件与各业务组件
 ├── src/context/             # KBContext：当前知识库
-├── src/pages/               # 概览 / 知识库 / 笔记 / 问答 / 练习 / 错题本 / 计划 / 回顾 / 设置
+├── src/pages/               # 概览 / 知识库 / 笔记 / 问答 / 练习 / 错题本 / 回顾 / 设置
 ├── src/styles/              # tokens（令牌）+ base / layout / components / pages + 业务分页样式
 └── src-tauri/               # Tauri 2 桌面外壳与安装包配置
 start.bat                    # 开发态一键启动前后端
@@ -343,13 +357,12 @@ cd backend
 - **笔记不回灌知识库**：笔记是学习产物，不参与检索，避免「自己写的话被当成资料引用」。
 - **定时任务不持久**：进程内调度，重启后按配置重新装载，关机期间不补发。
 - **模型输出需容错**：所有解析路径都有校验（来源编号白名单、答案归一化、JSON 容错），但极端情况下可能少出几道题。
-- **计划不做后台常驻**：单 Agent 一次会话出一份计划，关掉页面就停；周期可选 7 / 14 / 30 天，没有月 / 季度规划。
 - **桌面版仅 Windows x64**：安装包未做代码签名，SmartScreen 可能提示「未知发布者」；macOS / Linux 没有现成安装包。
 - **移动端是响应式适配**：窄屏可用，但没有独立的移动 App，也不做手势与离线缓存。
 
 ## 版本状态
 
-**当前（PRD_v2 单 Agent，v0.2.0）**：单进程 `app.main` + 单库（开发态 `backend/data/app.db`，桌面版在应用数据目录），KB 为索引隔离单位；笔记 / 计划 / 回顾按 `kb_id` 保留；计划助理为单 Agent；错题用 FSRS 调度。账号、空间、共享、联邦、网页抓取、标签、知识库体检与多智能体编排均已删除。
+**当前（PRD_v2，v0.2.0）**：单进程 `app.main` + 单库（开发态 `backend/data/app.db`，桌面版在应用数据目录），KB 为索引隔离单位；笔记 / 回顾按 `kb_id` 保留；错题用 FSRS 调度。账号、空间、共享、联邦、网页抓取、标签与知识库体检均已删除。
 
 **历史**：v0.2.x 的客户端 / 服务端拆分与多角色教练版本已由本次改造取代，详见 [docs/PRD.md](./docs/PRD.md)。
 
