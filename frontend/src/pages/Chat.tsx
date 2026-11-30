@@ -193,6 +193,7 @@ export default function Chat() {
   const [openCards, setOpenCards] = useState<Set<string>>(() => new Set())
 
   const bottomRef = useRef<HTMLDivElement>(null)
+  const threadRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -204,10 +205,37 @@ export default function Chat() {
   const patchTurn = (id: string, changes: Partial<Turn>) =>
     setMessages((prev) => prev.map((turn) => (turn.id === id ? { ...turn, ...changes } : turn)))
 
-  // 新消息或流式增量时贴底；用户往上翻就不打扰
+  // 只在打开 / 切换会话后贴到底部
   useEffect(() => {
+    if (loadingConversation) return
     bottomRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages])
+  }, [loadingConversation])
+
+  // 流式回答时让视野缓慢跟着正文向下走，而不是一次跳到末尾
+  useEffect(() => {
+    const el = threadRef.current
+    if (!el) return
+
+    if (!streaming) {
+      // 收尾时把最后几行平滑带出来
+      const target = Math.max(0, el.scrollHeight - el.clientHeight)
+      if (target - el.scrollTop > 4) el.scrollTo({ top: target, behavior: 'smooth' })
+      return
+    }
+
+    let raf = 0
+    const follow = () => {
+      const target = Math.max(0, el.scrollHeight - el.clientHeight)
+      const diff = target - el.scrollTop
+      if (diff > 0.5) {
+        // 按剩余距离缓动，内容来得再快也是滑下去而不是瞬移
+        el.scrollTop += Math.max(0.6, diff * 0.09)
+      }
+      raf = requestAnimationFrame(follow)
+    }
+    raf = requestAnimationFrame(follow)
+    return () => cancelAnimationFrame(raf)
+  }, [streaming])
 
   useEffect(
     () => () => {
@@ -411,6 +439,9 @@ export default function Chat() {
     const controller = new AbortController()
     abortRef.current = controller
     try {
+      // 给「正在检索资料…」一个能被看见的最小停留，避免答案瞬间糊上来
+      await new Promise((resolve) => window.setTimeout(resolve, 650))
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
       await chatStream(
         {
           question: ask,
@@ -678,7 +709,7 @@ export default function Chat() {
         </div>
 
         <div className="card chat-panel">
-          <div className="thread">
+          <div className="thread" ref={threadRef}>
             {messages.length === 0 ? (
               <div className="thread-empty">
                 <span className="orb">

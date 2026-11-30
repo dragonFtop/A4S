@@ -150,6 +150,41 @@
   overflow: hidden;
 }
 
+/* 回答附带的来源卡片：比资料页更紧凑，先让正文占主导 */
+.chat-page .chat-source-list {
+  gap: 8px;
+}
+
+.chat-page .chat-source-group {
+  gap: 5px;
+}
+
+.chat-page .chat-source-head {
+  padding: 6px 9px;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.chat-page .chat-source-idx {
+  font-size: 11px;
+}
+
+.chat-page .chat-source-sub {
+  padding: 0 9px 6px;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.chat-page .chat-source-snippet {
+  padding: 0 9px 8px;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.chat-page .chat-source-group-head {
+  font-size: 11px;
+}
+
 .chat-page .chat-source-snippet.is-open {
   display: block;
   -webkit-line-clamp: unset;
@@ -172,8 +207,8 @@
 .chat-page .chat-reminder {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 8px 10px;
   border: 1px solid var(--amber-line);
   border-radius: var(--radius);
   background: var(--amber-soft);
@@ -183,7 +218,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--amber-ink);
 }
@@ -205,8 +240,8 @@
 .chat-page .chat-reminder-item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding-top: 8px;
+  gap: 8px;
+  padding-top: 6px;
   border-top: 1px dashed var(--amber-line);
 }
 
@@ -225,21 +260,27 @@
 
 .chat-page .chat-reminder-stem {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--ink);
 }
 
 .chat-page .chat-reminder-meta {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-3);
 }
 
 .chat-page .chat-reminder-actions {
   display: flex;
   flex: none;
-  gap: 6px;
+  gap: 4px;
+}
+
+.chat-page .chat-reminder-actions .btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
 }
 
 @media (max-width: 560px) {
