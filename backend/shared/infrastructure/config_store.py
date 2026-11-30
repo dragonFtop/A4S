@@ -11,12 +11,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from shared.config import ROOT_DIR, settings
-
-ENV_PATH: Path = ROOT_DIR / ".env"
+from shared.config import BACKEND_DIR, ENV_PATH, ROOT_DIR, settings
 
 # 允许从界面修改的键（其余键如 DATABASE_URL 涉及重启，不开放界面编辑）
 WRITABLE_FIELDS: frozenset[str] = frozenset(
@@ -156,9 +153,10 @@ def save_settings(changes: dict[str, Any]) -> list[str]:
         lines = ENV_PATH.read_text(encoding="utf-8").splitlines()
     else:
         # 首次写入：以 .env.example 为基底，保留注释与全部可配置项，避免生成"残缺"配置
-        example = ROOT_DIR / ".env.example"
-        if example.exists():
-            lines = example.read_text(encoding="utf-8").splitlines()
+        for candidate in (ENV_PATH.parent / ".env.example", ROOT_DIR / ".env.example", BACKEND_DIR / ".env.example"):
+            if candidate.exists():
+                lines = candidate.read_text(encoding="utf-8").splitlines()
+                break
 
     positions: dict[str, int] = {}
     for index, line in enumerate(lines):

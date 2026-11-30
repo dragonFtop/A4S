@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:desktop": "vite build --mode desktop",
     "preview": "vite preview",
+    "desktop:backend": "powershell -ExecutionPolicy Bypass -File scripts/build-backend.ps1",
+    "desktop:build": "npm run desktop:backend && tauri build",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"

@@ -18,7 +18,22 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # backend/shared/config.py -> shared -> backend
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ROOT_DIR = BACKEND_DIR.parent
-DATA_DIR = BACKEND_DIR / "data"
+
+
+def _resolve_data_dir() -> Path:
+    """数据目录。
+
+    桌面安装包由 Tauri 传入 A4S_DATA_DIR（%APPDATA%\\A4S），
+    开发态不带该变量，仍然落在 backend/data。
+    """
+    override = os.getenv("A4S_DATA_DIR", "").strip()
+    return Path(override).expanduser().resolve() if override else BACKEND_DIR / "data"
+
+
+DATA_DIR = _resolve_data_dir()
+
+# .env 的位置：桌面版放到可写的数据目录，开发态仍是项目根目录
+ENV_PATH = DATA_DIR / ".env" if os.getenv("A4S_DATA_DIR", "").strip() else ROOT_DIR / ".env"
 
 # 上传原文件与解析出的图片都落在 data 下。模块加载即建好，
 # 避免导入、切分、解析各处重复 mkdir。
@@ -33,7 +48,7 @@ APP_VERSION = "0.2.0"
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=str(ROOT_DIR / ".env"),
+        env_file=(str(ENV_PATH), str(ROOT_DIR / ".env")),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -42,9 +57,9 @@ class Settings(BaseSettings):
     app_env: str = "dev"
     log_level: str = "INFO"
 
-    # 关系库：v1 固定一个库文件。默认相对路径由 resolved_database_url
-    # 解析到 backend/ 下，不依赖启动目录；显式 DATABASE_URL 仍然优先。
-    database_url: str = "sqlite:///./data/app.db"
+    # 关系库：v1 固定一个库文件，默认落在 DATA_DIR 下，
+    # 不依赖启动目录；显式 DATABASE_URL 仍然优先。
+    database_url: str = "sqlite:///./app.db"
 
     # LLM（OpenAI 兼容协议）
     llm_provider: str = "deepseek"
@@ -93,11 +108,14 @@ class Settings(BaseSettings):
 
     @property
     def resolved_database_url(self) -> str:
-        """把 sqlite 相对路径解析到 backend/ 下，避免依赖启动目录。"""
+        """把 sqlite 相对路径解析到 DATA_DIR 下，避免依赖启动目录。"""
         url = self.database_url
         if url.startswith("sqlite:///./"):
             rel = url.removeprefix("sqlite:///./")
-            return f"sqlite:///{(BACKEND_DIR / rel).as_posix()}"
+            # 兼容旧的 data/app.db 写法：DATA_DIR 本身已经是 data 目录
+            if rel.startswith("data/"):
+                rel = rel.removeprefix("data/")
+            return f"sqlite:///{(DATA_DIR / rel).as_posix()}"
         return url
 
     @property

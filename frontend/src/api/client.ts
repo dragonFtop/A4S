@@ -1,4 +1,10 @@
-const BASE = '/api'
+// 浏览器开发态走 Vite 的 /api 代理；Tauri 安装包通过 .env.desktop 指向本地 sidecar。
+const BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api'
+
+/** 给图片、下载等不能走 fetch 封装的地址补上同一个后端前缀。 */
+export function apiUrl(path: string): string {
+  return `${BASE}${path}`
+}
 
 /**
  * 单进程单用户的本地应用：不再有登录态与空间上下文。

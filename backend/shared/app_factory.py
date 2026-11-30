@@ -24,6 +24,10 @@ from shared.infrastructure.db.session import init_db
 CORS_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    # Tauri 打包后的 WebView 来源（Windows / macOS / Linux）
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
 ]
 
 

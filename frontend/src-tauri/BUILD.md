@@ -1,57 +1,72 @@
-# A4S 桌面端打包（Tauri）
+# A4S 桌面端打包（Tauri 2 + Python sidecar）
 
-本目录是 Tauri 2 shell，把 `frontend/` 的 Vite 应用包成 Windows 桌面程序。
-主窗口加载生产构建（`../dist`），开发时用 `devUrl` 连 `vite` 的 5173 端口。
-
-## 当前环境阻塞（重要）
-
-本机 **未安装 Rust 工具链**（`cargo` / `rustc` 均不在 PATH），因此
-`tauri dev` / `tauri build` 目前**无法在本机执行**。已交付的是
-**可构建骨架**：Cargo 工程、`tauri.conf.json`、托盘入口、图标占位、npm 脚本均就位，
-安装 Rust 后即可直接构建。
+把 `frontend/` 的 Vite 应用与 `backend/` 的 FastAPI 服务一起打成 Windows 安装包：
+安装后双击 A4S 即可使用，不需要另开命令行或浏览器。
 
 ## 一次性准备
 
-1. 安装 Rust（含 MSVC 目标）：`winget install Rustlang.Rustup`，然后
-   `rustup default stable-msvc`。
-2. 安装 Visual Studio Build Tools（C++ 生成工具）。
-3. 安装前端依赖（含 Tauri CLI）：
+1. 安装 Rust（stable-msvc）：
+   ```powershell
+   winget install Rustlang.Rustup
+   rustup default stable-msvc
+   ```
+2. 安装 Visual Studio C++ Build Tools（含 Windows SDK）。
+3. 安装前端依赖：
    ```powershell
    cd frontend
    npm install
    ```
-4. （可选，推荐）用应用图标生成完整尺寸图标集：
+4. 准备后端虚拟环境与依赖：
    ```powershell
-   npx tauri icon logo/logo.png
+   cd backend
+   python -m venv .venv
+   .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-rag.txt
+   .venv\Scripts\python.exe -m pip install "pyinstaller>=6.11,<7"
    ```
-   当前 `icons/icon.png` 为占位（由 `logo/logo.png` 复制）。
+5. 图标已由 `npx tauri icon logo/logo.png` 生成；换 logo 后重新执行一次。
 
 ## 开发
 
 ```powershell
+# 终端 1：后端
+cd backend
+.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+
+# 终端 2：桌面窗口（debug 模式不拉起 sidecar，走 Vite 的 /api 代理）
 cd frontend
 npm run tauri:dev
-```
-
-会先起 Vite（5173），再拉起桌面窗口；后端 `client:8000` 需另行启动：
-
-```powershell
-cd backend
-.venv\Scripts\python.exe -m uvicorn client.main:app --port 8000
 ```
 
 ## 构建安装包
 
 ```powershell
 cd frontend
-npm run tauri:build
+npm run desktop:build
 ```
 
-产物在 `src-tauri/target/release/bundle/`。
+它分两步：
+
+1. `npm run desktop:backend`：用 PyInstaller 把后端打成
+   `src-tauri/binaries/a4s-backend/a4s-backend.exe`（onedir，含 `_internal`）。
+2. `tauri build`：以 `--mode desktop` 构建前端（`.env.desktop` 指向
+   `http://127.0.0.1:18765/api`），再把 sidecar 目录作为资源打进 NSIS 安装包。
+
+产物：
+
+```
+frontend/src-tauri/target/release/bundle/nsis/A4S_0.2.0_x64-setup.exe
+```
+
+## 运行时约定
+
+- Tauri 启动时从资源目录拉起 `a4s-backend.exe`，监听 `127.0.0.1:18765`，退出时结束进程。
+- 数据、数据库、上传文件、模型列表与 `.env` 都写入
+  `%APPDATA%\com.a4s.client`（Tauri `app_data_dir`）。
+- 后端日志写到该目录下的 `backend.log`。
+- 首次启动自动建库与默认知识库；模型 Key 在「设置」页填写后会持久化到该目录的 `.env`。
 
 ## 说明
 
-- 托盘：左键点击托盘图标显示并聚焦主窗口（见 `src/main.rs`）。
-- 开机自启：可选开关，当前未接入 `tauri-plugin-autostart`；如需启用，
-  在 `Cargo.toml` 增加该插件并在 `setup` 中按配置调用 enable/disable。
-- 模型配置页：由前端设置页承担（`frontend/src` 内已有设置路由），Tauri 仅做外壳。
+- debug 构建（`npm run tauri:dev`）不会启动 sidecar，避免和开发用的 8000 端口后端冲突。
+- 托盘左键点击显示并聚焦主窗口；关闭窗口会退出应用并结束后端进程。
+- 安装包未做代码签名，Windows SmartScreen 可能提示「未知发布者」。

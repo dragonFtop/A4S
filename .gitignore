@@ -19,6 +19,13 @@ node_modules/
 frontend/dist/
 .vite/
 
+# 桌面构建产物（PyInstaller sidecar 与 Tauri 编译缓存，体积大，不入库）
+frontend/src-tauri/binaries/
+frontend/src-tauri/target/
+frontend/src-tauri/gen/
+backend/build-desktop/
+backend/dist-desktop/
+
 # 编辑器 / 系统
 .vscode/
 .idea/

@@ -17,6 +17,7 @@ import {
   Upload,
 } from 'lucide-react'
 import {
+  apiUrl,
   archiveKb,
   createKb,
   deleteDocument,
@@ -980,12 +981,12 @@ export default function KnowledgeBase() {
                       <a
                         key={img.img_id}
                         className="chunk-image"
-                        href={`/api/documents/images/${img.img_id}`}
+                        href={apiUrl(`/documents/images/${img.img_id}`)}
                         target="_blank"
                         rel="noreferrer"
                         title="点击查看原图"
                       >
-                        <img src={`/api/documents/images/${img.img_id}`} alt="课件图示" loading="lazy" />
+                        <img src={apiUrl(`/documents/images/${img.img_id}`)} alt="课件图示" loading="lazy" />
                       </a>
                     ))}
                   </div>
