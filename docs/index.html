@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>A4S · 本地优先的学习助手</title>
-<meta name="description" content="A4S 把课程资料变成可问答、可出题、可复习的本地知识库。资料留在本机，回答都有出处，错题会按时回到你面前。" />
+<meta name="description" content="A4S 把课程资料变成可问答、可出题、可复习的本地知识库。资料存在本机，回答都有出处，错题会按时回到你面前。" />
 <meta name="theme-color" content="#060910" />
 <meta property="og:title" content="A4S · 本地优先的学习助手" />
 <meta property="og:description" content="把一学期的资料，变成会回答的知识库。Windows 桌面版已发布。" />
@@ -53,9 +53,11 @@
     color: var(--paper);
     font-family: var(--sans);
     font-size: 16px;
-    line-height: 1.7;
+    line-height: 1.75;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-synthesis: none;
   }
 
   ::selection { background: var(--mint); color: var(--ink); }
@@ -158,11 +160,12 @@
   .nav {
     display: flex;
     align-items: center;
-    gap: 30px;
-    font-family: var(--mono);
-    font-size: 12px;
-    letter-spacing: 0.04em;
-    color: var(--paper-dim);
+    gap: 28px;
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: #c3ccda;
   }
   .nav a {
     position: relative;
@@ -183,6 +186,8 @@
     transition: transform 0.3s var(--ease);
   }
   .nav a:hover::after { transform: scaleX(1); transform-origin: left; }
+  .nav a.is-active { color: var(--mint); }
+  .nav a.is-active::after { transform: scaleX(1); transform-origin: left; }
   .nav-gh { display: inline-flex; align-items: center; gap: 6px; }
   .nav-gh svg { width: 12px; height: 12px; }
 
@@ -199,10 +204,10 @@
     border-radius: 10px;
     background: var(--blue);
     color: #fff;
-    font-family: var(--mono);
-    font-size: 13px;
+    font-family: var(--sans);
+    font-size: 14px;
     font-weight: 500;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.01em;
     cursor: pointer;
     transition: transform 0.25s var(--ease), background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
   }
@@ -214,8 +219,8 @@
     color: var(--paper);
   }
   .btn.ghost:hover { border-color: var(--mint); color: var(--mint); background: var(--mint-soft); }
-  .btn.small { min-height: 38px; padding: 0 16px; font-size: 12px; }
-  .btn.big { min-height: 54px; padding: 0 28px; font-size: 14px; }
+  .btn.small { min-height: 38px; padding: 0 16px; font-size: 12.5px; }
+  .btn.big { min-height: 54px; padding: 0 28px; font-size: 14.5px; }
 
   /* ---------- hero ---------- */
 
@@ -259,16 +264,27 @@
     align-items: center;
   }
   .eyebrow {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 10px;
-    margin: 0 0 26px;
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.18em;
-    color: var(--muted);
-    text-transform: uppercase;
+    gap: 9px;
+    margin: 0 0 28px;
+    padding: 7px 13px 7px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(244, 240, 230, 0.03);
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    color: var(--paper-dim);
+    transition: border-color 0.25s ease, background 0.25s ease, color 0.25s ease;
   }
+  .eyebrow:hover {
+    border-color: rgba(139, 232, 208, 0.45);
+    background: var(--mint-soft);
+    color: var(--paper);
+  }
+  .eyebrow .arrow { color: var(--mint); }
   .eyebrow .dot {
     width: 7px;
     height: 7px;
@@ -285,16 +301,19 @@
 
   h1 {
     margin: 0;
-    font-family: var(--serif);
-    font-size: clamp(34px, 3.9vw, 56px);
+    font-family: var(--sans);
+    font-size: clamp(36px, 4vw, 58px);
     font-weight: 700;
-    line-height: 1.22;
-    letter-spacing: -0.035em;
+    line-height: 1.18;
+    letter-spacing: -0.05em;
     text-wrap: balance;
   }
   h1 .accent {
     position: relative;
     isolation: isolate;
+    font-family: var(--serif);
+    font-weight: 700;
+    letter-spacing: -0.03em;
     color: var(--mint);
     white-space: nowrap;
   }
@@ -311,13 +330,13 @@
     transform: skewX(-12deg);
   }
   .lede {
-    max-width: 33em;
+    max-width: 32em;
     margin: 28px 0 0;
-    font-size: 16.5px;
-    line-height: 1.85;
-    color: var(--paper-dim);
+    font-size: 17px;
+    line-height: 1.9;
+    color: #b7c1cf;
   }
-  .lede strong { color: var(--paper); font-weight: 500; }
+  .lede strong { color: var(--paper); font-weight: 500; white-space: nowrap; }
 
   .hero-actions {
     display: flex;
@@ -343,14 +362,15 @@
     list-style: none;
   }
   .hero-points li {
-    padding: 6px 11px;
+    padding: 6px 12px;
     border: 1px solid var(--line-soft);
     border-radius: 999px;
     background: rgba(244, 240, 230, 0.02);
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.04em;
-    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: #a7b3c4;
   }
 
   .hero-visual {
@@ -490,6 +510,47 @@
     to { transform: translateX(-50%); }
   }
 
+  /* ---------- stats ---------- */
+
+  .stats-band {
+    border-bottom: 1px solid var(--line-soft);
+    background: rgba(8, 12, 21, 0.5);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 34px 28px;
+    border-right: 1px solid var(--line-soft);
+  }
+  .stat:first-child { padding-left: 0; }
+  .stat:last-child { border-right: 0; }
+  .stat strong {
+    font-family: var(--display);
+    font-style: italic;
+    font-weight: 400;
+    font-size: clamp(34px, 3.4vw, 46px);
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: var(--paper);
+  }
+  .stat strong span {
+    font-family: var(--sans);
+    font-style: normal;
+    font-size: 0.5em;
+    color: var(--mint);
+  }
+  .stat > span {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.13em;
+    color: var(--muted);
+  }
+
   /* ---------- sections ---------- */
 
   .section {
@@ -518,24 +579,25 @@
   }
   .section-head h2 {
     margin: 0;
-    font-family: var(--serif);
-    font-size: clamp(30px, 3.4vw, 46px);
+    font-family: var(--sans);
+    font-size: clamp(30px, 3.2vw, 44px);
     font-weight: 700;
-    line-height: 1.3;
-    letter-spacing: -0.02em;
+    line-height: 1.26;
+    letter-spacing: -0.04em;
+    text-wrap: balance;
   }
   .section-head h2 em {
-    font-family: var(--display);
-    font-style: italic;
-    font-weight: 400;
+    font-family: var(--serif);
+    font-style: normal;
+    font-weight: 600;
     color: var(--mint);
-    letter-spacing: 0;
+    letter-spacing: -0.02em;
   }
   .section-head p {
     max-width: 34em;
     margin: 0 0 6px;
-    color: var(--muted);
-    font-size: 15px;
+    color: #99a6b9;
+    font-size: 15.5px;
     line-height: 1.9;
   }
 
@@ -552,12 +614,28 @@
   }
   .card {
     position: relative;
+    isolation: isolate;
     min-height: 280px;
     padding: 32px 30px;
     background:
       linear-gradient(180deg, rgba(14, 21, 36, 0.92), rgba(9, 14, 24, 0.96));
     transition: background 0.35s ease, transform 0.35s var(--ease);
   }
+  .card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: radial-gradient(
+      280px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(139, 232, 208, 0.1),
+      transparent 68%
+    );
+    opacity: 0;
+    transition: opacity 0.35s ease;
+    pointer-events: none;
+  }
+  .card:hover::after { opacity: 1; }
   .card::before {
     content: "";
     position: absolute;
@@ -597,15 +675,15 @@
   .card .icon svg { width: 20px; height: 20px; }
   .card h3 {
     margin: 0 0 10px;
-    font-size: 17px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
+    font-size: 17.5px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
   }
   .card p {
     margin: 0;
-    color: var(--muted);
+    color: #97a4b7;
     font-size: 13.5px;
-    line-height: 1.85;
+    line-height: 1.88;
   }
   .card .tag {
     display: inline-block;
@@ -628,14 +706,15 @@
     margin-bottom: 18px;
   }
   .tab {
-    padding: 9px 15px;
+    padding: 9px 16px;
     border: 1px solid transparent;
     border-radius: 8px;
     background: transparent;
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 11.5px;
-    letter-spacing: 0.04em;
+    color: #9aa7ba;
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
     cursor: pointer;
     transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
   }
@@ -726,7 +805,8 @@
   .steps h3 {
     margin: 14px 0 10px;
     font-size: 18px;
-    font-weight: 500;
+    font-weight: 600;
+    letter-spacing: -0.015em;
   }
   .steps p {
     margin: 0;
@@ -778,23 +858,47 @@
   }
   .dl-copy h2 {
     margin: 0;
-    font-family: var(--serif);
-    font-size: clamp(32px, 3.5vw, 48px);
-    line-height: 1.25;
-    letter-spacing: -0.02em;
+    font-family: var(--sans);
+    font-size: clamp(32px, 3.4vw, 46px);
+    font-weight: 700;
+    line-height: 1.24;
+    letter-spacing: -0.045em;
+    text-wrap: balance;
   }
   .dl-copy h2 em {
-    font-family: var(--display);
-    font-style: italic;
-    font-weight: 400;
+    font-family: var(--serif);
+    font-style: normal;
+    font-weight: 600;
+    letter-spacing: -0.02em;
     color: var(--mint);
   }
   .dl-copy > p {
     max-width: 30em;
     margin: 20px 0 0;
-    color: var(--muted);
-    font-size: 14.5px;
+    color: #9aa7ba;
+    font-size: 14.8px;
     line-height: 1.9;
+  }
+  .dl-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 20px;
+    padding: 5px 10px;
+    border: 1px solid rgba(139, 232, 208, 0.26);
+    border-radius: 999px;
+    background: rgba(139, 232, 208, 0.07);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    color: var(--mint);
+  }
+  .dl-badge::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--mint);
   }
   .dl-actions {
     display: flex;
@@ -819,7 +923,7 @@
   }
   .dl-meta dd {
     margin: 6px 0 0;
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--paper-dim);
     word-break: break-all;
   }
@@ -841,8 +945,25 @@
     min-height: 420px;
     padding: 40px;
     border-left: 1px solid var(--line-soft);
+    overflow: hidden;
+  }
+  .dl-art::before {
+    content: "A4S";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -52%);
+    font-family: var(--display);
+    font-style: italic;
+    font-size: clamp(150px, 16vw, 220px);
+    line-height: 1;
+    color: rgba(244, 240, 230, 0.035);
+    pointer-events: none;
+    user-select: none;
   }
   .logo-tile {
+    position: relative;
+    z-index: 1;
     width: min(230px, 72%);
     padding: 20px;
     background: var(--paper);
@@ -854,12 +975,14 @@
   .logo-tile:hover { transform: rotate(0deg) scale(1.02); }
   .logo-tile img { width: 100%; height: auto; }
   .dl-stamp {
+    position: relative;
+    z-index: 1;
     font-family: var(--mono);
     font-size: 9px;
     line-height: 1.9;
-    letter-spacing: 0.3em;
+    letter-spacing: 0.24em;
     text-align: center;
-    color: rgba(147, 160, 180, 0.72);
+    color: rgba(147, 160, 180, 0.78);
   }
 
   /* ---------- faq ---------- */
@@ -973,6 +1096,11 @@
     letter-spacing: 0.06em;
     color: rgba(147, 160, 180, 0.62);
   }
+  .to-top {
+    color: var(--paper-dim);
+    transition: color 0.2s ease;
+  }
+  .to-top:hover { color: var(--mint); }
 
   /* ---------- reveal ---------- */
 
@@ -1015,6 +1143,11 @@
     .float-card { display: none; }
     .hero-shot { transform: none; }
     .section { padding: 82px 0; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat { padding: 26px 20px; }
+    .stat:nth-child(2n) { border-right: 0; }
+    .stat:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); }
+    .stat:nth-child(3) { padding-left: 0; }
     .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .steps li:nth-child(2) { border-right: 0; }
     .steps li:nth-child(1), .steps li:nth-child(2) { border-bottom: 1px solid var(--line-soft); }
@@ -1055,6 +1188,7 @@
       <a href="#interface">界面</a>
       <a href="#flow">使用流程</a>
       <a href="#download">下载</a>
+      <a href="#faq">常见问题</a>
       <a class="nav-gh" href="https://github.com/dragonFtop/A4S" target="_blank" rel="noreferrer">
         GitHub
         <svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 9L9 3M9 3H4M9 3V8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1068,16 +1202,17 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow">
+        <a class="eyebrow" href="#download">
           <span class="dot"></span>
-          本地优先的学习助手
+          v0.2.0 已发布
           <span class="sep">/</span>
-          v0.2.0
-        </p>
+          Windows 桌面版
+          <span class="arrow" aria-hidden="true">↓</span>
+        </a>
         <h1>把一学期的资料，<br />变成<span class="accent">会回答</span>的知识库。</h1>
         <p class="lede">
           A4S 把 PDF、课件、讲义与笔记收进一个本地知识库。提问有出处，练习能判分，错题会在合适的时候回到你面前——
-          <strong>资料不离开这台电脑。</strong>
+          <strong>资料存在这台电脑。</strong>
         </p>
         <div class="hero-actions">
           <a class="btn big" href="https://github.com/dragonFtop/A4S/releases/latest">
@@ -1089,9 +1224,9 @@
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 12L12 4M12 4H6M12 4v6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </a>
         </div>
-        <p class="hero-meta"><b>Windows 10 1809+ / 11 x64</b> · 双击安装即用 · 不需要额外配置</p>
+        <p class="hero-meta"><b>Windows 10 1809+ / 11 x64</b> · 双击安装即用 · 无需命令行</p>
         <ul class="hero-points" aria-label="产品特性">
-          <li>资料留在本机</li>
+          <li>资料存在本机</li>
           <li>回答都有出处</li>
           <li>自动出题判分</li>
           <li>错题按时复习</li>
@@ -1104,7 +1239,7 @@
           <div class="shot-bar" aria-hidden="true"><span></span><span></span><span></span><em>A4S — overview</em></div>
           <img src="screenshots/08-overview-dark.png" alt="A4S 深色模式学习概览界面" width="1440" height="900" />
         </figure>
-        <div class="float-card fc-1"><span>100%</span><small>数据留在本机</small></div>
+        <div class="float-card fc-1"><span>100%</span><small>数据存在本机</small></div>
         <div class="float-card fc-2"><span>回答有据</span><small>每条都能回到原文</small></div>
         <div class="float-card fc-3"><span>复习提醒</span><small>错题按时回来</small></div>
       </div>
@@ -1118,6 +1253,15 @@
     </div>
   </section>
 
+  <section class="stats-band" aria-label="产品概览">
+    <div class="wrap stats">
+      <div class="stat"><strong>100<span>%</span></strong><span>资料存在本机</span></div>
+      <div class="stat"><strong>5<span>类</span></strong><span>学习资料</span></div>
+      <div class="stat"><strong>4<span>种</span></strong><span>练习题型</span></div>
+      <div class="stat"><strong>7–30<span>天</span></strong><span>阶段回顾</span></div>
+    </div>
+  </section>
+
   <section class="section" id="capabilities">
     <div class="wrap">
       <div class="section-head reveal">
@@ -1126,7 +1270,7 @@
           <h2>从资料到掌握，<br /><em>一条闭环。</em></h2>
         </div>
         <p>
-          不是又一个聊天框。A4S 把入库、检索、出题、判分、错题与回顾串成一条可验证的学习流水线，
+          不是又一个聊天框。A4S 把导入、提问、出题、判分、错题与回顾串成一条完整的学习流程，
           每一步都有据可查。
         </p>
       </div>
@@ -1221,7 +1365,7 @@
           <span class="live">界面预览</span>
           <span>A4S 桌面版</span>
         </div>
-        <img id="shot" src="screenshots/01-overview.png" alt="A4S 学习概览" width="1440" height="900" />
+        <img id="shot" src="screenshots/01-overview.png" alt="A4S 学习概览" width="1440" height="900" loading="lazy" decoding="async" />
       </figure>
     </div>
   </section>
@@ -1233,7 +1377,7 @@
           <span class="index">[ 03 ] 使用流程</span>
           <h2>四步，<br /><em>把书读薄。</em></h2>
         </div>
-        <p>没有复杂配置，也不要求改变学习习惯。导入你已有的资料，剩下的交给检索、出题与复习节奏。</p>
+        <p>没有复杂配置，也不要求改变学习习惯。导入你已有的资料，剩下的交给提问、出题与复习节奏。</p>
       </div>
 
       <ol class="steps reveal">
@@ -1269,11 +1413,11 @@
     <div class="wrap">
       <div class="download-panel reveal">
         <div class="dl-copy">
-          <span class="index">[ 04 ] 下载</span>
+          <span class="dl-badge">04 / WINDOWS · 免费使用</span>
           <h2>把这个学期，<br /><em>装进你的电脑。</em></h2>
           <p>
-            当前版本为 Windows 桌面版。安装后双击 A4S 即可使用，后端随应用启动和退出，
-            不需要命令行，也不需要安装 Python 或 Node。
+            当前版本为 Windows 桌面版。安装后双击 A4S 即可使用，打开即用、关闭即退出，
+            不需要命令行。
           </p>
           <div class="dl-actions">
             <a class="btn big" href="https://github.com/dragonFtop/A4S/releases/latest">
@@ -1299,14 +1443,14 @@
           </dl>
 
           <p class="fine">
-            安装包未做代码签名，SmartScreen 可能提示「未知发布者」，选择「更多信息 → 仍要运行」即可。
+            Windows 可能提示「未知发布者」，选择「更多信息 → 仍要运行」即可。
             首次使用在线功能时需要联网。
           </p>
         </div>
 
         <div class="dl-art">
           <div class="logo-tile"><img src="assets/logo.png" alt="A4S 标志" /></div>
-          <span class="dl-stamp">本地优先<br />数据留在本机<br />为学习而生</span>
+          <span class="dl-stamp">本地优先<br />数据存在本机<br />为学习而生</span>
         </div>
       </div>
     </div>
@@ -1329,7 +1473,7 @@
         </details>
         <details class="faq-item">
           <summary>需要自己准备 AI 服务吗？<span class="plus" aria-hidden="true"></span></summary>
-          <p>问答、出题与回顾需要一个 AI 服务（DeepSeek、通义、OpenAI 等）。在「设置」里选择服务商并填入密钥即可，文档整理默认在本机完成，不需要额外配置。</p>
+          <p>问答、出题与回顾需要一个 AI 服务（DeepSeek、通义、OpenAI 等）。在「设置」里选择服务商并填入密钥即可，文档整理默认在本机完成。</p>
         </details>
         <details class="faq-item">
           <summary>支持 macOS / Linux 吗？<span class="plus" aria-hidden="true"></span></summary>
@@ -1369,7 +1513,8 @@
     </div>
     <div class="footer-bottom">
       <span>© <span id="year">2026</span> A4S · 本地优先的学习助手</span>
-      <span>资料留在本机 · 回答都有出处</span>
+      <span>资料存在本机 · 回答都有出处</span>
+      <a class="to-top" href="#top">回到顶部 ↑</a>
     </div>
   </div>
 </footer>
@@ -1377,12 +1522,31 @@
 <script>
   (function () {
     var header = document.querySelector('.site-header');
+    var navLinks = Array.prototype.slice.call(document.querySelectorAll('.nav a[href^="#"]'));
+    var sections = Array.prototype.slice.call(document.querySelectorAll('main section[id]'));
     var onScroll = function () {
       if (window.scrollY > 12) header.classList.add('is-scrolled');
       else header.classList.remove('is-scrolled');
+
+      var mark = window.scrollY + 140;
+      var active = '';
+      sections.forEach(function (section) {
+        if (section.offsetTop <= mark) active = section.id;
+      });
+      navLinks.forEach(function (link) {
+        link.classList.toggle('is-active', link.getAttribute('href') === '#' + active);
+      });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
+
+    document.querySelectorAll('.card').forEach(function (card) {
+      card.addEventListener('pointermove', function (event) {
+        var rect = card.getBoundingClientRect();
+        card.style.setProperty('--mx', ((event.clientX - rect.left) / rect.width * 100).toFixed(1) + '%');
+        card.style.setProperty('--my', ((event.clientY - rect.top) / rect.height * 100).toFixed(1) + '%');
+      });
+    });
 
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var reveals = document.querySelectorAll('.reveal');
@@ -1419,6 +1583,16 @@
           shot.classList.remove('is-switching');
         };
         next.src = tab.dataset.shot;
+      });
+
+      tab.addEventListener('keydown', function (event) {
+        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+        event.preventDefault();
+        var index = tabs.indexOf(tab);
+        var step = event.key === 'ArrowRight' ? 1 : -1;
+        var target = tabs[(index + step + tabs.length) % tabs.length];
+        target.focus();
+        target.click();
       });
     });
 
